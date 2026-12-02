@@ -5,22 +5,28 @@
  */
 package com.mycompany.entapp.snowman;
 
+import org.eclipse.jetty.http.HttpMethod;
 import org.eclipse.jetty.http.HttpVersion;
 import org.eclipse.jetty.server.Connector;
 import org.eclipse.jetty.server.Handler;
 import org.eclipse.jetty.server.HttpConfiguration;
 import org.eclipse.jetty.server.HttpConnectionFactory;
+import org.eclipse.jetty.server.Request;
 import org.eclipse.jetty.server.SecureRequestCustomizer;
 import org.eclipse.jetty.server.Server;
 import org.eclipse.jetty.server.ServerConnector;
 import org.eclipse.jetty.server.SslConnectionFactory;
+import org.eclipse.jetty.server.handler.AbstractHandler;
 import org.eclipse.jetty.server.handler.HandlerList;
-import org.eclipse.jetty.server.handler.SecuredRedirectHandler;
+import org.eclipse.jetty.util.URIUtil;
 import org.eclipse.jetty.util.ssl.SslContextFactory;
 import org.eclipse.jetty.webapp.WebAppContext;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import javax.servlet.http.HttpServletRequest;
+import javax.servlet.http.HttpServletResponse;
+import java.io.IOException;
 import java.net.URL;
 
 /**
@@ -132,16 +138,47 @@ public class EnterpriseApplication {
     }
 
     /**
-     * With TLS enabled, any request that arrives over plain HTTP is redirected to HTTPS before it reaches the
-     * application, so no API data is served over cleartext.
+     * With TLS enabled, no request that arrives over plain HTTP reaches the application, so no API data is served
+     * over cleartext.
      */
     static Handler createHandler(ServerSettings settings, Handler applicationHandler) {
         if (!settings.isTlsEnabled()) {
             return applicationHandler;
         }
         HandlerList handlers = new HandlerList();
-        handlers.setHandlers(new Handler[]{new SecuredRedirectHandler(), applicationHandler});
+        handlers.setHandlers(new Handler[]{new HttpsOnlyHandler(settings.getHttpsPort()), applicationHandler});
         return handlers;
+    }
+
+    /**
+     * Redirects GET/HEAD requests received on a non-TLS connector to HTTPS and rejects every other method with 403,
+     * so writes fail loudly instead of being silently replayed as GETs. The check uses the connector the request
+     * arrived on, not {@code Request.isSecure()}, which Jetty derives from an absolute request URI.
+     */
+    static final class HttpsOnlyHandler extends AbstractHandler {
+
+        private final int httpsPort;
+
+        HttpsOnlyHandler(int httpsPort) {
+            this.httpsPort = httpsPort;
+        }
+
+        @Override
+        public void handle(String target, Request baseRequest, HttpServletRequest request,
+                           HttpServletResponse response) throws IOException {
+            if (baseRequest.getHttpChannel().getConnector().getConnectionFactory(SslConnectionFactory.class) != null) {
+                return;
+            }
+            baseRequest.setHandled(true);
+            String method = request.getMethod();
+            if (!HttpMethod.GET.is(method) && !HttpMethod.HEAD.is(method)) {
+                response.sendError(HttpServletResponse.SC_FORBIDDEN, "HTTPS is required");
+                return;
+            }
+            response.setContentLength(0);
+            response.sendRedirect(URIUtil.newURI("https", baseRequest.getServerName(), httpsPort,
+                    baseRequest.getRequestURI(), baseRequest.getQueryString()));
+        }
     }
 
     private static String getResource(String resourceName) {

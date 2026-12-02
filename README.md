@@ -138,7 +138,7 @@ never commit the keystore or its password:
 | `SNOWMAN_PORT` | `port` | `8090` |
 | `SNOWMAN_HOST` | `host` | all interfaces |
 
-With a keystore, the plain HTTP port only redirects to HTTPS. Without one, Snowman starts in local development mode:
+With a keystore, the plain HTTP port only redirects `GET`/`HEAD` requests to HTTPS and rejects every other method with `403`. Without one, Snowman starts in local development mode:
 plain HTTP bound to `127.0.0.1` only, so it is not reachable from other hosts.
 
 ### <a name="database-migration"></a>Database Migration
@@ -172,10 +172,10 @@ To support horizontal scalability you run multiple instances of the same applica
 You can do this manually like:
 
 ```java
-java -jar -Dport=[port number] target/Snowman.jar
+java -jar -Dport=[port number] -Dhttps.port=[https port number] target/Snowman.jar
 ```
 
-where port number is an unused port
+where both port numbers are unused ports (`https.port` only matters when HTTPS is enabled)
 
 #### Veritcal Scalability a.k.a "Scaling Up"
 

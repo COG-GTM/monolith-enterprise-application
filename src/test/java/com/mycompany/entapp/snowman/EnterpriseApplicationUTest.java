@@ -28,8 +28,10 @@ import java.io.File;
 import java.io.FileInputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.ServerSocket;
+import java.net.Socket;
 import java.net.URL;
 import java.security.KeyStore;
 import java.security.SecureRandom;
@@ -43,6 +45,7 @@ import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
+import static org.junit.Assert.fail;
 
 public class EnterpriseApplicationUTest {
 
@@ -123,6 +126,43 @@ public class EnterpriseApplicationUTest {
         assertTrue(hsts.contains("includeSubDomains"));
     }
 
+    @Test
+    public void testRunningServer_withKeystore_shouldRedirectAbsoluteHttpsUriSentOverPlainHttp() throws Exception {
+        int httpPort = freePort();
+        int httpsPort = freePort();
+        startServer(httpPort, httpsPort);
+
+        try (Socket socket = new Socket("localhost", httpPort)) {
+            OutputStream out = socket.getOutputStream();
+            out.write(("GET https://localhost:" + httpsPort + "/health HTTP/1.1\r\n"
+                    + "Host: localhost:" + httpsPort + "\r\n"
+                    + "Connection: close\r\n\r\n").getBytes("US-ASCII"));
+            out.flush();
+            String response = readFully(socket.getInputStream());
+            assertTrue(response, response.startsWith("HTTP/1.1 302"));
+            assertTrue(response, response.contains("Location: https://localhost:" + httpsPort + "/health"));
+            assertFalse(response, response.contains(RESPONSE_BODY));
+        }
+    }
+
+    @Test
+    public void testRunningServer_withKeystore_shouldRejectNonIdempotentPlainHttpRequestsInsteadOfRedirecting()
+            throws Exception {
+        int httpPort = freePort();
+        int httpsPort = freePort();
+        startServer(httpPort, httpsPort);
+
+        HttpURLConnection plain = (HttpURLConnection) new URL("http://localhost:" + httpPort + "/user/create")
+                .openConnection();
+        plain.setInstanceFollowRedirects(false);
+        plain.setRequestMethod("POST");
+        plain.setDoOutput(true);
+        plain.getOutputStream().write("{}".getBytes("UTF-8"));
+        assertEquals(HttpServletResponse.SC_FORBIDDEN, plain.getResponseCode());
+        assertNull(plain.getHeaderField("Location"));
+        assertFalse(readBody(plain).contains(RESPONSE_BODY));
+    }
+
     @Test(expected = IllegalStateException.class)
     public void testServerSettings_withKeystorePathButNoPassword_shouldFailFast() {
         settings(keyStore.getAbsolutePath(), null, 8090, 8443);
@@ -140,6 +180,13 @@ public class EnterpriseApplicationUTest {
         assertEquals(9000, ServerSettings.parsePort("9000", 8090));
     }
 
+    private void startServer(int httpPort, int httpsPort) throws Exception {
+        ServerSettings settings = settings(keyStore.getAbsolutePath(), keyStorePassword, httpPort, httpsPort);
+        server = EnterpriseApplication.createServer(settings);
+        server.setHandler(EnterpriseApplication.createHandler(settings, new FixedResponseHandler()));
+        server.start();
+    }
+
     private static ServerSettings settings(String keyStorePath, String password, int httpPort, int httpsPort) {
         return new ServerSettings(null, httpPort, httpsPort, keyStorePath, password, null, null);
     }
@@ -152,11 +199,25 @@ public class EnterpriseApplicationUTest {
                 "-storetype", "PKCS12", "-keystore", file.getAbsolutePath(),
                 "-storepass", keyStorePassword, "-keypass", keyStorePassword)
                 .redirectErrorStream(true)
+                .redirectOutput(new File(temporaryFolder.getRoot(), "keytool.log"))
                 .start();
-        readFully(process.getInputStream());
-        assertTrue("keytool timed out", process.waitFor(60, TimeUnit.SECONDS));
-        assertEquals("keytool failed", 0, process.exitValue());
+        assertEquals("keytool failed", 0, waitFor(process, TimeUnit.SECONDS.toMillis(60)));
         return file;
+    }
+
+    private static int waitFor(Process process, long timeoutMillis) throws InterruptedException {
+        long deadline = System.currentTimeMillis() + timeoutMillis;
+        while (true) {
+            try {
+                return process.exitValue();
+            } catch (IllegalThreadStateException stillRunning) {
+                if (System.currentTimeMillis() > deadline) {
+                    process.destroy();
+                    fail("keytool timed out");
+                }
+                Thread.sleep(100);
+            }
+        }
     }
 
     private SSLContext trustingSslContext() throws Exception {
