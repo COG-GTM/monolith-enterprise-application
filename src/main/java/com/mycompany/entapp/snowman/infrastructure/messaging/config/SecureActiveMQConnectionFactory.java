@@ -72,15 +72,18 @@ public class SecureActiveMQConnectionFactory extends ActiveMQSslConnectionFactor
             if (nested.startsWith("//")) {
                 nested = nested.substring(2);
             }
+            String options = "";
             if (nested.startsWith("(")) {
                 int close = nested.lastIndexOf(')');
                 if (close < 0) {
                     throw insecure(brokerURL);
                 }
+                options = nested.substring(close + 1);
                 nested = nested.substring(1, close);
             } else {
                 int query = nested.indexOf('?');
                 if (query >= 0) {
+                    options = nested.substring(query);
                     nested = nested.substring(0, query);
                 }
             }
@@ -90,11 +93,27 @@ public class SecureActiveMQConnectionFactory extends ActiveMQSslConnectionFactor
             for (String member : nested.split(",")) {
                 requireTlsTransport(member);
             }
+            if ("failover".equals(scheme) && !disablesBrokerUriUpdates(options)) {
+                throw new IllegalStateException("failover JMS broker URL must set updateURIsSupported=false"
+                        + " so the broker cannot redirect the client to a non-TLS address");
+            }
             return;
         }
         if (!TLS_SCHEMES.contains(scheme)) {
             throw insecure(brokerURL);
         }
+    }
+
+    private static boolean disablesBrokerUriUpdates(String options) {
+        String query = options.startsWith("?") ? options.substring(1) : options;
+        for (String param : query.split("&")) {
+            String[] kv = param.split("=", 2);
+            if (kv.length == 2 && "updateURIsSupported".equalsIgnoreCase(kv[0].trim())
+                    && "false".equalsIgnoreCase(kv[1].trim())) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private static String schemeOf(String url) {

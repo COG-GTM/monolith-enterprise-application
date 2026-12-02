@@ -20,8 +20,8 @@ public class SecureActiveMQConnectionFactoryUTest {
         newFactory("ssl://broker.internal:61617", "snowman", "s3cret").afterPropertiesSet();
         newFactory("nio+ssl://broker.internal:61617", "snowman", "s3cret").afterPropertiesSet();
         newFactory("auto+ssl://broker.internal:61617", "snowman", "s3cret").afterPropertiesSet();
-        newFactory("failover:(ssl://a:61617,ssl://b:61617)?randomize=false", "snowman", "s3cret").afterPropertiesSet();
-        newFactory("failover:ssl://a:61617", "snowman", "s3cret").afterPropertiesSet();
+        newFactory("failover:(ssl://a:61617,ssl://b:61617)?randomize=false&updateURIsSupported=false", "snowman", "s3cret").afterPropertiesSet();
+        newFactory("failover:ssl://a:61617?updateURIsSupported=false", "snowman", "s3cret").afterPropertiesSet();
     }
 
     @Test
@@ -41,6 +41,17 @@ public class SecureActiveMQConnectionFactoryUTest {
                 "localhost:61616",
                 ""}) {
             assertRejected(newFactory(url, "snowman", "s3cret"), "TLS transport");
+        }
+    }
+
+    @Test
+    public void rejectsFailoverThatAcceptsBrokerAdvertisedUris() {
+        for (String url : new String[]{
+                "failover:(ssl://a:61617,ssl://b:61617)",
+                "failover:(ssl://a:61617)?randomize=false",
+                "failover:(ssl://a:61617)?updateURIsSupported=true",
+                "failover:ssl://a:61617"}) {
+            assertRejected(newFactory(url, "snowman", "s3cret"), "updateURIsSupported=false");
         }
     }
 
