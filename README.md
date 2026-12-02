@@ -457,8 +457,10 @@ reads does not count: a send arriving after it could stay unread on the queue wh
 acknowledges its bridged copy. Stop copying bridged sends to the live queue only after that
 consumer has stopped reading JMS, never before: a send that reached only the bridge queue while the
 consumer still read JMS was never read there, and the seek to the JMS stop would acknowledge its
-Pub/Sub copy unread. No broker serving these queues retires until the live queue and every bridge
-copy queue are empty on it; a message left in a copy queue has no other route to the topic.
+Pub/Sub copy unread. No broker serving these queues retires until every JMS send to them has
+stopped (a bridged publisher still fills its bridge queue) and, checked after that, the live queue
+and every bridge copy queue are empty on it; a message left in a copy queue has no other route to
+the topic.
 Bridging the backlog does not replace (1); a message left on the
 queue with no Pub/Sub copy is never read. While publishers send to both, each consumer's
 subscription also collects Pub/Sub copies of messages the consumer already processed over JMS, so
