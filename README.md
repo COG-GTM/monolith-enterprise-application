@@ -148,8 +148,8 @@ to execute them in order to 'patch' up the database.
 To run, execute the maven liquibase plugin by...
 
 Liquibase uses the same `SNOWMAN_DB_URL` / `SNOWMAN_DB_USERNAME` / `SNOWMAN_DB_PASSWORD` environment
-variables as the application (or `-Dliquibase.url` / `-Dliquibase.username` / `-Dliquibase.password`), so
-migrations always target the database the application connects to. Without `SNOWMAN_DB_URL` it falls back
+variables as the application, so migrations always target the database the application connects to.
+Keep the password in the environment rather than on the command line (`-D` values are visible in process listings). Without `SNOWMAN_DB_URL` it falls back
 to the URL in `src/main/resources/db/liquibase.properties`. Because the TLS mode lives in
 `SNOWMAN_DB_URL` (`sslMode=...`), migrations use the same TLS policy as the application.
 
