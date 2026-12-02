@@ -356,7 +356,7 @@ Run traffic. Probe isolation evidence is required only if the probe
 identity is configured.
 Explicit staging and local
 deployments can leave channels empty. The Cloud Run maintenance
-revision (PR #89 `40339ea` or later, with Quartz off) serves `/health` while
+revision (PR #89 `eabadde` or later, with Quartz off) serves `/health` while
 draining the API. Confirm older revisions and in-flight Quartz jobs have
 drained and Liquibase is paused. Cloud Run health can fail after workload
 database access is revoked; do not snooze it. Move exact `/health` on the
@@ -794,7 +794,7 @@ the structured application events on stdout that feed the integration
 counters, or affect native backend metrics and probe results.
 
 The rehearsal project's dual-publish counters track each
-[#96 at `d814cc3`](https://github.com/COG-GTM/monolith-enterprise-application/commit/d814cc3)
+[#96 at `620a433`](https://github.com/COG-GTM/monolith-enterprise-application/commit/620a433)
 `DualPublishUnconfirmed` ERROR and `DualPublishConfirmed` INFO after ActiveMQ
 accepts the message. Both loggers stay at their respective levels regardless
 of `LOG_LEVEL`. #96 pins gRPC/Netty frame logging at INFO so
@@ -895,10 +895,16 @@ hold: first, every JMS send to the queue is stopped or bridged to the
 matching Pub/Sub topic, including Snowman's own `both` dual-publish sends;
 second, after the last consumer stops reading JMS and no bridged send
 still copies to the live queue, the queue is empty on every serving broker
-or its backlog is bridged to the matching topic. An earlier empty-queue check
-does not count. Bridging the backlog does not satisfy the first condition.
-Before switching, recheck every broker for new unhandled messages; repeat the drain and recheck
-if any appear. Before consuming from Pub/Sub, each consumer seeks its
+or its backlog is bridged to the matching topic. An earlier empty-queue
+check does not count. Keep copying bridged sends to the live queue until
+the last consumer stops reading JMS, then stop copying to that queue
+before checking the drain. Bridging the backlog does not satisfy the
+first condition. Before switching, recheck every broker for new unhandled
+messages; repeat the drain and recheck if any appear. No broker serving
+these queues retires until the live queue and every bridge copy queue
+are empty on that broker.
+
+Before consuming from Pub/Sub, each consumer seeks its
 subscription no later than the earlier of its JMS read stop and the first
 direct publish to its topic. If there was no direct publish, the JMS read
 stop is the bound. The first bridge publish does not set a seek bound:

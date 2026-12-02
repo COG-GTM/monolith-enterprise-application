@@ -250,7 +250,7 @@ an adapter tries to publish. Resumed callbacks include initial connections
 during healthy rollouts, so their count alone does not indicate recovery.
 
 The rehearsal project's counter `snowman_dual_publish_unconfirmed` tracks the
-[#96 at `d814cc3`](https://github.com/COG-GTM/monolith-enterprise-application/commit/d814cc3)
+[#96 at `620a433`](https://github.com/COG-GTM/monolith-enterprise-application/commit/620a433)
 ERROR event emitted once when a Pub/Sub copy is not confirmed after
 ActiveMQ accepts the message. `snowman_dual_publish_confirmed` counts
 the INFO event from `com.mycompany.entapp.snowman.messaging.DualPublishConfirmed`
@@ -384,6 +384,8 @@ conditions in order:
 
 1. Verify every JMS send to that queue is stopped or bridged to the matching
    Pub/Sub topic, including Snowman's own `both` dual-publish sends.
+   Keep copying bridged sends to the live queue until the last consumer
+   stops reading JMS. Only then stop copying to the live queue.
 2. After the last consumer stops reading JMS and no bridged send still
    copies to the live queue, verify the queue is empty on every broker
    serving it or bridge its remaining backlog to the matching topic.
@@ -391,6 +393,10 @@ conditions in order:
    not satisfy the first condition. Recheck every broker for new unhandled
    messages immediately before switching; if any appear, repeat the drain
    and recheck.
+
+Do not retire a broker serving these queues until the live queue and every
+bridge copy queue are empty on that broker. Transport and dual-publish
+counters do not report queue depth and cannot verify this gate.
 
 Before starting Pub/Sub consumption, each consumer must seek its subscription
 no later than the earlier of its JMS read stop and the first direct publish
@@ -1981,7 +1987,7 @@ Before the DMS job starts its full dump and before deploying the hardened DC
 build, run Liquibase on **DC MySQL** to apply
 `snowman:006-quartz-jobstore`, `snowman:007-user-iap-subject`, and
 `snowman:008-validate-quartz-jobstore` (and any pending prerequisites).
-Use the changelog from PR #89 commit `40339ea` or later: changeset 008
+Use the changelog from PR #89 commit `eabadde` or later: changeset 008
 rejects undersized Quartz JobStore columns. Before freezing writes, query
 both DC MySQL and Cloud SQL `information_schema.COLUMNS` and require all
 13 Quartz timestamp/long columns to have `DATA_TYPE = 'bigint'`:
@@ -2292,7 +2298,7 @@ header is not a trusted IAP identity at the point Armor evaluates it.
 Complete the [IAP inheritance preflight](#iap-inheritance-preflight)
 for the pre-DNS backend before enabling its host mapping.
 
-Use a Cloud Run image containing PR #89 commit `40339ea` or later with
+Use a Cloud Run image containing PR #89 commit `eabadde` or later with
 comma-separated IAP audience support and IAP checked before maintenance
 draining. Before using #92 to release with
 pre-DNS enabled, require its preflight to verify the main backend audience
@@ -3723,7 +3729,7 @@ for another rehearsal, leave its configured audiences in place.
 
 ### Rehearse the Liquibase status job in staging
 
-For the separate [release-container rehearsal from #89](https://github.com/COG-GTM/monolith-enterprise-application/blob/40339ea/README.md)
+For the separate [release-container rehearsal from #89](https://github.com/COG-GTM/monolith-enterprise-application/blob/eabadde/README.md)
 using Cloud SQL IAM, set `LIQUIBASE_ADC_FILE` to the absolute path of an
 ADC file for the rehearsal migration identity. It must be readable by the
 container user and usable without host-only paths. Use the socket-factory
@@ -4113,7 +4119,7 @@ backend and stop if anyone other than the canary principal has access.
    [outage-forced fence](#outage-forced-failback-fence) below instead of
    the maintenance rollout and drain; still use the shared database fence
    in step 5. Otherwise pause CI deployments and use a Snowman image built
-   from PR #89 commit `40339ea` or later that retains the maintenance and
+   from PR #89 commit `eabadde` or later that retains the maintenance and
    Quartz switches.
    Announce the freeze and pause writers before applying: when traffic
    follows latest, the apply itself can start serving HTTP 503 as soon as
@@ -5748,7 +5754,7 @@ opening tag access.
 
 The verifier connects directly from the VPC and bypasses Cloud Armor.
 Cloud Run Invoker is service-wide and cannot restrict methods, paths, or
-tags. Use a build containing #89 at `40339ea` or its equivalent: on Cloud
+tags. Use a build containing #89 at `eabadde` or its equivalent: on Cloud
 Run, the app requires a verified IAP JWT on every path except exact
 `/health`, `/health/` and `/app/info`. That includes reads on protected
 paths and writes to `/employee`. A Cloud Run invoker token is not an IAP
