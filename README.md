@@ -845,6 +845,15 @@ and the connected peer matching a validated synthesized AAAA answer
 using the [runbook probe](docs/migration/cloud-run-releases.md#first-rollout-and-ongoing-releases).
 Do not widen pre-DNS
 access or lift a write fence to avoid the outage.
+
+**Per-caller capacity gate:** Staging and production require positive
+`CLIENT_SYSTEM_MAX_PROJECT_SLOTS_PER_CALLER` and
+`CLIENT_MAX_LOOKUP_SLOTS_PER_CALLER` values managed by Terraform. Zero is
+for disposable Compose capacity smoke only. Follow the
+[release runbook](docs/migration/cloud-run-releases.md#per-caller-capacity-gate)
+for the ranges, staging rehearsal, and live revision checks before freezing
+writes or shifting traffic to a replacement.
+
 DMS copies the schema, Liquibase changelog, and
 backfilled rows to Cloud SQL. Before the maintenance restart, run this
 read-only check against the DC application schema. It must return one row:

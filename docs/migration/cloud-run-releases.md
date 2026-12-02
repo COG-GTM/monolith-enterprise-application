@@ -291,6 +291,33 @@ keyed by service and log type. The default is empty; stop if the live
 policy cannot be read or the plan would drop an existing exemption. Do
 not copy inherited or `allServices` exemptions into this input.
 
+### Per-caller capacity gate
+
+Staging and production must both set positive per-caller caps. Zero is
+for disposable Compose capacity smoke only; omitting either variable
+also disables its cap. Set both through #86's Terraform, not by editing
+the Cloud Run revision.
+
+- Set `CLIENT_SYSTEM_MAX_PROJECT_SLOTS_PER_CALLER` from 1 through
+  `min(CLIENT_SYSTEM_MAX_CONCURRENT_ENRICHMENTS, 8) - 1` (1–3 by
+  default). The same value caps a subject's active enrichments and its
+  shared-enrichment waiters separately.
+- Set `CLIENT_MAX_LOOKUP_SLOTS_PER_CALLER` from 1 through
+  `min(JDBC_MAXIMUM_POOL_SIZE, 16) - 1` (1–9 by default). Running and queued
+  lookups both count against the subject's cap, but do not add the four
+  shared queue slots to its allowed maximum.
+
+Before freezing writes, identify the serving revision from live traffic
+in each environment and use `gcloud run revisions describe` to record
+both caps and the shared limits. Block cutover until #86's Cloud Run
+service sets both variables and the live values are present and in range.
+Recheck the values on any replacement revision before shifting traffic.
+Where concurrent requests can be controlled on one isolated staging
+instance, fill each cap, verify the next request from the same signed
+subject gets 503, verify another approved subject can use the remaining
+shared capacity, and verify recovery after release. Record the results
+or why the probe was not feasible. Do not load-test production.
+
 ### API rate-limit preflight
 
 [#86's Terraform runbook](../../infra/gcp/README.md#api-rate-limit-preflight)
@@ -492,7 +519,8 @@ or the corresponding project number. Do not proceed unless resume succeeds.
    Set `staging_release_run` to the successful staging resume for the same
    commit. Leave the production job, not the staging dispatch, awaiting
    approval during the checks below.
-   Pass the [API rate-limit preflight](#api-rate-limit-preflight).
+   Pass the [per-caller capacity gate](#per-caller-capacity-gate) and the
+   [API rate-limit preflight](#api-rate-limit-preflight).
    After confirming the named maintenance revision serves 100% and before
    freezing writes, pass the [production paging preflight](#production-paging-preflight).
    Before freezing production writes, identify the DNS64 client networks
