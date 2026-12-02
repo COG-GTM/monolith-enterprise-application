@@ -11,6 +11,7 @@ import com.mycompany.entapp.snowman.infrastructure.rest.mappers.EmployeeResource
 import com.mycompany.entapp.snowman.infrastructure.rest.resources.EmployeeResource;
 import org.junit.Test;
 import org.junit.runner.RunWith;
+import org.mockito.ArgumentCaptor;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.Mockito;
@@ -62,6 +63,22 @@ public class EmployeeRestEndpointUTest {
 
         PowerMockito.verifyStatic(EmployeeResourceMapper.class);
         Mockito.verify(employeeService, Mockito.times(1)).createEmployee(employee);
+    }
+
+    @Test
+    public void testCreateEmployeeShouldIgnoreClientSuppliedId() {
+        EmployeeResource employeeResource = new EmployeeResource();
+        employeeResource.setEmployeeId(42);
+        employeeResource.setFirstName("firstName");
+        employeeResource.setSecondName("secondName");
+        employeeResource.setRole("role");
+
+        systemUnderTest.createEmployee(employeeResource);
+
+        ArgumentCaptor<Employee> captor = ArgumentCaptor.forClass(Employee.class);
+        Mockito.verify(employeeService).createEmployee(captor.capture());
+        assertEquals(0, captor.getValue().getId());
+        assertEquals("firstName", captor.getValue().getFirstname());
     }
 
     @Test
