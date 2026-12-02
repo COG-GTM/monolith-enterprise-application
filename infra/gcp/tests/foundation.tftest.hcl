@@ -6140,6 +6140,47 @@ run "allow_only_exact_predns_get_probes_after_promotion_without_cutover_fences" 
   }
 }
 
+run "allow_twelve_predns_probe_paths" {
+  command = plan
+
+  variables {
+    predns_hostname           = "preflight.snowman.example.org"
+    predns_iap_access_members = ["user:snowman-canary@example.org"]
+    predns_read_probe_paths   = [for id in range(12) : "/user/${id}"]
+    predns_iap_audience       = "/projects/123456789012/global/backendServices/987654325"
+  }
+
+  override_resource {
+    target          = google_compute_backend_service.predns[0]
+    override_during = plan
+    values          = { generated_id = 987654325 }
+  }
+
+  assert {
+    condition     = length(regexall("&&|[|][|]", one(google_iap_web_backend_service_iam_member.predns["user:snowman-canary@example.org"].condition).expression)) == 12
+    error_message = "A 12-path pre-DNS grant must fit within IAM's 12-operator limit."
+  }
+}
+
+run "reject_thirteen_predns_probe_paths" {
+  command = plan
+
+  variables {
+    predns_hostname           = "preflight.snowman.example.org"
+    predns_iap_access_members = ["user:snowman-canary@example.org"]
+    predns_read_probe_paths   = [for id in range(13) : "/user/${id}"]
+    predns_iap_audience       = "/projects/123456789012/global/backendServices/987654325"
+  }
+
+  override_resource {
+    target          = google_compute_backend_service.predns[0]
+    override_during = plan
+    values          = { generated_id = 987654325 }
+  }
+
+  expect_failures = [var.predns_read_probe_paths]
+}
+
 run "reject_predns_probe_path_that_is_not_an_exact_read_fixture" {
   command = plan
 

@@ -1057,7 +1057,8 @@ programmatic verifier as the sole member for the maintenance and client
 enrichment checks. Give it no other Snowman access or app-admin privileges.
 Set `predns_read_probe_paths` to the exact numeric `/client/{id}` and
 `/user/{id}` fixture paths required by the checks below. IAP conditions
-require an exact path match. If retaining pre-DNS for return, include a
+require an exact path match and allow at most 12 probe paths per grant.
+If retaining pre-DNS for return, include a
 numeric `/user/{id}` fixture even for a browser-only cutover. Before the
 freeze, verify in staging that an approved return probe principal can read
 that fixture with the intended authorization, and verify the production

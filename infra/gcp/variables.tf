@@ -744,6 +744,11 @@ variable "predns_read_probe_paths" {
     )
     error_message = "An enabled pre-DNS hostname requires exact numeric /client/{id} or /user/{id} probe paths."
   }
+
+  validation {
+    condition     = length(var.predns_read_probe_paths) <= 12
+    error_message = "Configure at most 12 pre-DNS probe paths to stay within the IAM condition logic operator limit."
+  }
 }
 
 variable "predns_iap_audience" {
