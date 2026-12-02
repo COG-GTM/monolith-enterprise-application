@@ -794,7 +794,7 @@ the structured application events on stdout that feed the integration
 counters, or affect native backend metrics and probe results.
 
 The rehearsal project's dual-publish counters track each
-[#96 at `c411a7e`](https://github.com/COG-GTM/monolith-enterprise-application/commit/c411a7e)
+[#96 at `ef9611d`](https://github.com/COG-GTM/monolith-enterprise-application/commit/ef9611d)
 `DualPublishUnconfirmed` ERROR and `DualPublishConfirmed` INFO after ActiveMQ
 accepts the message. Both loggers stay at their respective levels regardless
 of `LOG_LEVEL`. #96 pins gRPC/Netty frame logging at INFO so
@@ -847,8 +847,9 @@ Create each subscription with `--expiration-period=never` so it and its
 retained messages are not deleted after 31 days of inactivity. Retain
 messages from the earliest allowed seek time through the switch.
 Set subscription `--message-retention-duration` to at least the gap from
-the earliest JMS read stop, first bridge publish, or first direct publish
-to the last consumer switch, plus the longest cutover slip. Set retention
+the earliest applicable seek bound (the earlier of a consumer's JMS read stop
+and the first direct publish to its topic, if any) to the last consumer
+switch, plus the longest cutover slip. Set retention
 at creation or before the first bridge or direct publish, and record
 creation and settings-change times and values using audit evidence.
 Do not switch if history is missing or retention was ever shorter than
@@ -898,11 +899,12 @@ after the last JMS consumer has stopped reading the queue.
 Bridging the backlog does not satisfy the first condition. Before switching,
 recheck every broker for new unhandled messages; repeat the drain and recheck
 if any appear. Before consuming from Pub/Sub, each consumer seeks its
-subscription no later than the earliest of the time it stopped reading JMS, the
-first direct publish by any publisher that switched to Pub/Sub, and
-the first publish by any bridge to that topic. Omit a publish time only
-if that type of publish never occurred. This preserves unread direct and
-bridged messages. Before seeking, use `gcloud pubsub subscriptions describe`
+subscription no later than the earlier of its JMS read stop and the first
+direct publish to its topic. If there was no direct publish, the JMS read
+stop is the bound. The first bridge publish does not set a seek bound:
+the bridge reads its own copies of sends and only bridges the unread JMS
+backlog after the last JMS consumer stops reading. Before seeking, use
+`gcloud pubsub subscriptions describe`
 to verify retention reaches back past the seek time,
 `retainAckedMessages` is true where required, and the subscription never
 expires. If the seek time falls outside

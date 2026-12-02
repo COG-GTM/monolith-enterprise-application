@@ -250,7 +250,7 @@ an adapter tries to publish. Resumed callbacks include initial connections
 during healthy rollouts, so their count alone does not indicate recovery.
 
 The rehearsal project's counter `snowman_dual_publish_unconfirmed` tracks the
-[#96 at `c411a7e`](https://github.com/COG-GTM/monolith-enterprise-application/commit/c411a7e)
+[#96 at `ef9611d`](https://github.com/COG-GTM/monolith-enterprise-application/commit/ef9611d)
 ERROR event emitted once when a Pub/Sub copy is not confirmed after
 ActiveMQ accepts the message. `snowman_dual_publish_confirmed` counts
 the INFO event from `com.mycompany.entapp.snowman.messaging.DualPublishConfirmed`
@@ -333,9 +333,10 @@ Create each subscription with `--expiration-period=never`; by default
 31 days of inactivity deletes the subscription and its retained messages.
 Configure each subscription to retain messages from the earliest allowed
 seek time until the consumer switches. Set `--message-retention-duration`
-to at least the planned gap from the earliest JMS read stop, first bridge
-publish, or first direct publish to the last consumer switch, plus the
-longest cutover slip. Set it at subscription creation or before the first
+to at least the planned gap from the earliest applicable seek bound (the
+earlier of a consumer's JMS read stop and the first direct publish to its
+topic, if any) to the last consumer switch, plus the longest cutover slip.
+Set it at subscription creation or before the first
 bridge or direct publish. Record creation and all settings-change times
 and values, for example using Admin Activity audit logs. Enable
 `--retain-acked-messages` if anything acknowledges messages before the
@@ -392,11 +393,11 @@ conditions in order:
    and recheck.
 
 Before starting Pub/Sub consumption, each consumer must seek its subscription
-no later than the earliest of the time it stopped reading JMS, the first direct
-publish by any publisher that switched to Pub/Sub, and the first publish
-by any bridge to that topic. Omit a publish time only if that type of
-publish never occurred. This prevents the seek from acknowledging unread
-direct or bridged messages. Before seeking, verify with
+no later than the earlier of its JMS read stop and the first direct publish
+to its topic. If there has been no direct publish, seek no later than the
+JMS read stop. The first bridge publish does not set a seek bound: the
+bridge reads its own copies of sends, and any unread JMS backlog is bridged
+only after the last JMS consumer stops reading. Before seeking, verify with
 `gcloud pubsub subscriptions describe` that retention reaches back past
 the seek time, `retainAckedMessages` is true where required, and the
 subscription never expires. If the
