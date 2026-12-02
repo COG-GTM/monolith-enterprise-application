@@ -550,6 +550,12 @@ variable "client_system_projects_url" {
   }
 }
 
+locals {
+  client_system_max_concurrent_enrichments = 4
+  client_system_max_project_slots_limit    = min(local.client_system_max_concurrent_enrichments, 8) - 1
+  client_max_lookup_slots_limit            = min(10, 16) + 4 - 1
+}
+
 variable "client_system_max_project_slots_per_caller" {
   description = "Per-IAP-subject limits on starting and waiting for project enrichments per Cloud Run instance. Required in staging and production."
   type        = number
@@ -558,10 +564,10 @@ variable "client_system_max_project_slots_per_caller" {
   validation {
     condition = var.client_system_max_project_slots_per_caller == null ? true : (
       var.client_system_max_project_slots_per_caller >= 1 &&
-      var.client_system_max_project_slots_per_caller <= 2147483647 &&
+      var.client_system_max_project_slots_per_caller <= local.client_system_max_project_slots_limit &&
       floor(var.client_system_max_project_slots_per_caller) == var.client_system_max_project_slots_per_caller
     )
-    error_message = "client_system_max_project_slots_per_caller must be a positive 32-bit integer when set."
+    error_message = "client_system_max_project_slots_per_caller must be an integer from 1 to ${local.client_system_max_project_slots_limit} when set."
   }
 }
 
@@ -573,10 +579,10 @@ variable "client_max_lookup_slots_per_caller" {
   validation {
     condition = var.client_max_lookup_slots_per_caller == null ? true : (
       var.client_max_lookup_slots_per_caller >= 1 &&
-      var.client_max_lookup_slots_per_caller <= 2147483647 &&
+      var.client_max_lookup_slots_per_caller <= local.client_max_lookup_slots_limit &&
       floor(var.client_max_lookup_slots_per_caller) == var.client_max_lookup_slots_per_caller
     )
-    error_message = "client_max_lookup_slots_per_caller must be a positive 32-bit integer when set."
+    error_message = "client_max_lookup_slots_per_caller must be an integer from 1 to ${local.client_max_lookup_slots_limit} when set."
   }
 }
 

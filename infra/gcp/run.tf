@@ -137,7 +137,7 @@ resource "google_cloud_run_v2_service" "app" {
 
       env {
         name  = "CLIENT_SYSTEM_MAX_CONCURRENT_ENRICHMENTS"
-        value = "4"
+        value = tostring(local.client_system_max_concurrent_enrichments)
       }
 
       dynamic "env" {
