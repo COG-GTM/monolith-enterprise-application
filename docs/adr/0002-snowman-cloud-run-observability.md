@@ -794,7 +794,7 @@ the structured application events on stdout that feed the integration
 counters, or affect native backend metrics and probe results.
 
 The rehearsal project's dual-publish counters track each
-[#96 at `926f352`](https://github.com/COG-GTM/monolith-enterprise-application/commit/926f352)
+[#96 at `1a2e07e`](https://github.com/COG-GTM/monolith-enterprise-application/commit/1a2e07e)
 `DualPublishUnconfirmed` ERROR and `DualPublishConfirmed` INFO after ActiveMQ
 accepts the message. Both loggers stay at their respective levels regardless
 of `LOG_LEVEL`. #96 pins gRPC/Netty frame logging at INFO so
@@ -906,7 +906,11 @@ messages; repeat the drain and recheck if any appear. No broker serving
 these queues retires until every JMS send to these queues has stopped,
 including sends that still feed a bridge copy queue. Only after all sends
 have stopped, verify that the live queue and every bridge copy queue
-are empty on that broker.
+are empty on that broker. Check every dead-letter queue holding messages
+from these queues, whether `ActiveMQ.DLQ` or a per-queue DLQ. Before
+retirement, the queue owner must handle any such messages or republish
+them to the matching topic after the consumer's JMS stop, leaving none
+in the DLQ.
 
 Before consuming from Pub/Sub, each consumer seeks its
 subscription no later than the earlier of its JMS read stop and the first
