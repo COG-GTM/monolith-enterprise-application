@@ -1,5 +1,7 @@
 -- Creates the Snowman application account. No credentials are stored here: set them for the
--- session before sourcing this script, e.g. from the mysql client connected as an admin:
+-- session before sourcing this script, e.g. from the mysql client connected as an admin
+-- (sql_log_off keeps the password assignment out of the general query log):
+--   SET SESSION sql_log_off = ON;
 --   SET @snowman_db_username = 'snowman_app';
 --   SET @snowman_db_password = '<strong unique password>';
 --   SOURCE src/main/resources/db/scripts/init-db.sql;
