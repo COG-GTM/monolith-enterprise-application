@@ -7,6 +7,10 @@ package com.mycompany.entapp.snowman.infrastructure.messaging.config;
 
 import org.junit.Test;
 
+import java.io.File;
+import java.io.FileOutputStream;
+import java.security.KeyStore;
+
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNull;
@@ -88,6 +92,31 @@ public class SecureActiveMQConnectionFactoryUTest {
 
         factory.setTrustStore("file:/etc/snowman/truststore.jks");
         assertEquals("file:/etc/snowman/truststore.jks", factory.getTrustStore());
+    }
+
+    @Test
+    public void truststoreWithoutPasswordIsStillLoaded() throws Exception {
+        File file = File.createTempFile("snowman-truststore", ".jks");
+        file.deleteOnExit();
+        KeyStore store = KeyStore.getInstance(KeyStore.getDefaultType());
+        store.load(null, null);
+        try (FileOutputStream out = new FileOutputStream(file)) {
+            store.store(out, "store-integrity".toCharArray());
+        }
+        SecureActiveMQConnectionFactory factory = newFactory("ssl://broker:61617", "snowman", "s3cret");
+        factory.setTrustStore(file.getAbsolutePath());
+        factory.setTrustStorePassword("");
+        factory.afterPropertiesSet();
+
+        assertTrue(factory.createTrustManager().length > 0);
+    }
+
+    @Test(expected = IllegalStateException.class)
+    public void keystoreRequiresPassword() throws Exception {
+        SecureActiveMQConnectionFactory factory = newFactory("ssl://broker:61617", "snowman", "s3cret");
+        factory.setKeyStore("/etc/snowman/client.jks");
+        factory.setKeyStorePassword("");
+        factory.afterPropertiesSet();
     }
 
     private static SecureActiveMQConnectionFactory newFactory(String url, String user, String password) {
