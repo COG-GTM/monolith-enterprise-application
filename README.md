@@ -112,7 +112,9 @@ Configure it through environment variables:
 | `JMS_SSL_KEYSTORE` / `JMS_SSL_KEYSTORE_PASSWORD` | Optional client keystore for brokers that require client certificates; the password is required when a keystore is set |
 
 On the broker, expose only an `ssl://` transport connector and disable anonymous access
-(e.g. `simpleAuthenticationPlugin` or `jaasAuthenticationPlugin` with `anonymousAccessAllowed="false"`).
+(e.g. `simpleAuthenticationPlugin` with `anonymousAccessAllowed="false"`, or `jaasAuthenticationPlugin`,
+which has no anonymous access), and grant the Snowman user only the payroll/invoice/notification queues
+via `authorizationPlugin`.
 
 ### <a name="caching"></a>Caching
 
