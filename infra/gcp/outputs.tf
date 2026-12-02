@@ -62,6 +62,7 @@ output "browser_writer_canary_endpoint" {
 
 output "programmatic_writer_canary_iap_audience" {
   description = "Numeric IAP JWT audience of the shared isolated writer backend, or null when the canary backend is not configured."
+  sensitive   = true
   value       = local.browser_canary_audience
 }
 
