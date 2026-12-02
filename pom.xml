@@ -320,4 +320,20 @@
         </plugins>
     </build>
 
+    <profiles>
+        <!-- Liquibase 4.x ignores -Dliquibase.should.run; keep the existing flag working. -->
+        <profile>
+            <id>skip-liquibase</id>
+            <activation>
+                <property>
+                    <name>liquibase.should.run</name>
+                    <value>false</value>
+                </property>
+            </activation>
+            <properties>
+                <liquibase.skip>true</liquibase.skip>
+            </properties>
+        </profile>
+    </profiles>
+
 </project>
