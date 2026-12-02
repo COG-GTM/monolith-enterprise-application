@@ -48,8 +48,8 @@ backend web service.
  
  
 1. Start up MySQL Server 
-2. Create the application account with a strong, unique password (see `src/main/resources/db/scripts/init-db.sql`)
-   and remove the legacy account whose password was published in this repository:
+2. Create the application account with a strong, unique password and a name other than `username`
+   (see `src/main/resources/db/scripts/init-db.sql`), then remove the legacy account whose password was published in this repository:
    `DROP USER IF EXISTS 'username'@'localhost';`
 3. Enable TLS on MySQL and on the ActiveMQ broker (an `ssl://` transport connector plus
    broker authentication, e.g. the `simpleAuthenticationPlugin` or JAAS).
