@@ -65,7 +65,7 @@ backend web service.
    export SNOWMAN_JMS_BROKER_URL=ssl://brokerhost:61617
    ```
    If the MySQL or broker certificate is not signed by a CA in the JVM trust store, set
-   `JAVA_OPTS='-Djavax.net.ssl.trustStore=<path> -Djavax.net.ssl.trustStorePassword=<password>'`
+   `export JAVA_OPTS='-Djavax.net.ssl.trustStore=<path> -Djavax.net.ssl.trustStorePassword=<password>'`
    (used by `run.sh`), and put the same flags in `MAVEN_OPTS` for Liquibase migrations.
 5. run `run.sh` script
 
