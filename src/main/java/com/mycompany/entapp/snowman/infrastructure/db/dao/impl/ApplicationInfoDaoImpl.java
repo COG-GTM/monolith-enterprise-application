@@ -34,11 +34,15 @@ public class ApplicationInfoDaoImpl extends AbstractJDBCDao implements Applicati
         List<AppInfo> appInfos = new ArrayList<>();
 
         Statement stmt = null;
-        Connection connection = null;
+        Connection connection;
 
         try {
-            setupDBDriver();
             connection = getConnection();
+        } catch (SQLException e) {
+            throw new IllegalStateException("Could not connect to the database to load application info", e);
+        }
+
+        try {
             stmt = connection.createStatement();
             ResultSet rs = stmt.executeQuery(SELECT_FROM_APP_INFO_QUERY);
 
@@ -53,9 +57,7 @@ public class ApplicationInfoDaoImpl extends AbstractJDBCDao implements Applicati
             LOG.error("{}", e);
         } finally {
             try {
-                if (connection != null) {
-                    connection.close();
-                }
+                connection.close();
 
                 if (stmt != null) {
                     stmt.close();

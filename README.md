@@ -48,7 +48,29 @@ backend web service.
  
  
 1. Start up MySQL Server 
-2. run `run.sh` script
+2. Create the application account with a strong, unique password and a name other than `username`
+   (see `src/main/resources/db/scripts/init-db.sql`), then remove the legacy account whose password was published in this repository:
+   `DROP USER IF EXISTS 'username'@'localhost';`
+3. Enable TLS on MySQL and on the ActiveMQ broker (an `ssl://` transport connector plus
+   broker authentication, e.g. the `simpleAuthenticationPlugin` or JAAS).
+4. Export the credentials (they are not stored in the repository or the jar):
+   ```
+   # read -rs prompts without echo, so the passwords stay out of shell history
+   export SNOWMAN_DB_USERNAME=snowman_app
+   IFS= read -rs SNOWMAN_DB_PASSWORD && export SNOWMAN_DB_PASSWORD
+   # optional, defaults to jdbc:mysql://localhost:3306/snowman?sslMode=REQUIRED
+   # always set sslMode: REQUIRED encrypts, VERIFY_CA / VERIFY_IDENTITY also check the server certificate
+   export SNOWMAN_DB_URL='jdbc:mysql://dbhost:3306/snowman?sslMode=VERIFY_IDENTITY'
+
+   export SNOWMAN_JMS_USERNAME=snowman
+   IFS= read -rs SNOWMAN_JMS_PASSWORD && export SNOWMAN_JMS_PASSWORD
+   # optional, defaults to ssl://localhost:61617
+   export SNOWMAN_JMS_BROKER_URL=ssl://brokerhost:61617
+   ```
+   If the MySQL or broker certificate is not signed by a CA in the JVM trust store, set
+   `export JAVA_OPTS='-Djavax.net.ssl.trustStore=<path> -Djavax.net.ssl.trustStorePassword=<password>'`
+   (used by `run.sh`), and put the same flags in `MAVEN_OPTS` for Liquibase migrations.
+5. run `run.sh` script
 
 ### <a name="architecture"></a>Software Architecture
 
@@ -128,6 +150,13 @@ Database updates are implemented using patches via changesets with a database mi
 to execute them in order to 'patch' up the database.
 
 To run, execute the maven liquibase plugin by...
+
+Liquibase uses the same `SNOWMAN_DB_URL` / `SNOWMAN_DB_USERNAME` / `SNOWMAN_DB_PASSWORD` environment
+variables as the application, so migrations always target the database the application connects to.
+Keep the password in the environment rather than on the command line (`-D` values are visible in process listings). Without `SNOWMAN_DB_URL` it falls back
+to the URL in `src/main/resources/db/liquibase.properties`. Because the TLS mode lives in
+`SNOWMAN_DB_URL` (`sslMode=...`), migrations use the same TLS policy as the application. Migrations run in Maven's JVM, so a private
+MySQL CA must be passed via `MAVEN_OPTS` (see the trust store note above).
 
 Running update patches:
 
