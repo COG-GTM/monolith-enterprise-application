@@ -6,6 +6,7 @@
 
 - [Preamble](#preamble)
 - [Pre-requisites](#prerequisites)
+- [Simulate the data center locally](#simulate-the-data-center-locally)
 - [Software Architecture](#architecture)
 - [Database Design](#db-design)
 - [Data Access](#data-access)
@@ -87,6 +88,63 @@ For local app runs, if `JDBC_URL` is unset, `run.sh` supplies the local URL and
 fills in an unset username; it never supplies a password. An explicit URL,
 including a Cloud SQL IAM URL, disables these defaults.
 The packaged JAR does not supply defaults; containers launch Java directly.
+
+### Simulate the data center locally
+
+With Docker and the Compose plugin, start Snowman on Java 17 with MySQL 8,
+ActiveMQ Classic 6.3.3, and a stub for the legacy client-system:
+
+```sh
+docker compose up --build --force-recreate -d
+python3 scripts/dc/smoke.py
+docker compose down
+```
+
+The one-shot Liquibase service applies the repository changelog after MySQL is
+ready; Snowman starts only after that service exits successfully and ActiveMQ
+and the stub are ready. The one-shot certs service generates a local CA for
+the HTTPS stub and MySQL on the Compose network. Snowman and Liquibase use
+that CA to verify MySQL's identity.
+ActiveMQ only listens for OpenWire on the Compose network; the web console and
+Jolokia are disabled. Only Snowman is published to the host, at
+`http://127.0.0.1:8090`. This local simulator has no TLS listener in front of
+Snowman: the app listens on all interfaces inside its container so Docker can
+publish it on host loopback. For hardened DC and its failback replacement,
+follow the same-host loopback bind and forwarded-header overwrite requirements
+in the runbook below. The database credentials and seeded records are for
+this disposable local setup only. On stack startup, the certs service renews
+the certificates and Java truststore if any certificate expires within 24
+hours. Use `--force-recreate` when bringing up an existing stack so MySQL,
+the stub, and Snowman reload the renewed TLS files. This preserves MySQL data.
+To remove the local MySQL data and TLS files, run `docker compose down --volumes`.
+
+The smoke test waits for Snowman's database health check and exercises the
+current HTTP endpoint baseline. Reads and writes on `/employee` and
+`/client`, and writes on `/project`, require a verified IAP assertion even
+with user ownership enforcement off. In Compose's DC mode, unsigned reads
+on `/project` and `/app/info` share a four-request limit; signed reads and
+`/health` are exempt. The default mode also tests legacy direct `/user`
+writes; it does not model hardened DC, which requires
+`USER_OWNERSHIP_ENFORCED=true`.
+Only Compose uses the test app target: the certs service generates an ES256
+signing key in local volumes, and the app receives only its public key.
+The key is reused across restarts. To rotate or recover it, bring down the
+stack without `--volumes` so Compose removes the containers but preserves MySQL
+data. Then remove only the two IAP volumes for the current Compose project and
+recreate the stack:
+
+```sh
+project=$(docker compose config --format json | python3 -c 'import json, sys; print(json.load(sys.stdin)["name"])')
+docker compose down
+docker volume rm "${project}_iap-private" "${project}_iap-public"
+docker compose up --build --force-recreate -d
+```
+
+GitHub Actions also recreates just the app with `USER_OWNERSHIP_ENFORCED=true`
+and runs `python3 scripts/dc/smoke.py --user-ownership` to check signed owner
+access and non-owner denial. The full smoke verifies that seeded client 6 and a
+newly created client, both without local projects, receive distinct stub projects
+via their bound client-system paths.
 
 ### <a name="architecture"></a>Software Architecture
 
@@ -248,6 +306,7 @@ example `?socketTimeout=5000`. Both the app and Maven Liquibase reject per-host
 timeouts. Hikari uses one network timeout for the whole pool, and the 30-second
 default applies only to that pool, not to Liquibase. The socket timeout limits
 waiting for a database read, separate from pool acquisition.
+The local Maven and Compose migration URLs omit `socketTimeout`.
 
 Rolling back Liquibase changeset 006 intentionally leaves Quartz tables and
 scheduler data intact: the migration cannot distinguish tables it created from

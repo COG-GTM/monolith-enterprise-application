@@ -1,0 +1,34 @@
+name: Simulated DC smoke test
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Start the simulated DC
+        run: docker compose up --build --force-recreate -d
+      - name: Smoke-test all Snowman endpoints
+        run: python3 scripts/dc/smoke.py
+      - name: Smoke-test enforced user ownership
+        run: |
+          USER_OWNERSHIP_ENFORCED=true docker compose up --no-deps --force-recreate -d app
+          python3 scripts/dc/smoke.py --user-ownership
+      - name: Smoke-test maintenance mode
+        run: |
+          MAINTENANCE_MODE=true docker compose up --no-deps --force-recreate -d app
+          python3 scripts/dc/smoke.py --maintenance
+      - name: Show stack logs on failure
+        if: failure()
+        run: |
+          docker compose ps --all
+          docker compose logs --no-color | sed 's/\(GENERATED ROOT PASSWORD:\).*/\1 [REDACTED]/'
+      - name: Stop the stack
+        if: always()
+        run: docker compose down --volumes
