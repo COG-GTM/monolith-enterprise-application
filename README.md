@@ -111,11 +111,14 @@ Configure it through environment variables:
 | `JMS_SSL_TRUSTSTORE` / `JMS_SSL_TRUSTSTORE_PASSWORD` | Optional truststore (filesystem path or `file:` URL); blank uses the JVM default (`javax.net.ssl.trustStore`); the password is required when a truststore is set |
 | `JMS_SSL_KEYSTORE` / `JMS_SSL_KEYSTORE_PASSWORD` | Optional client keystore for brokers that require client certificates; the password is required when a keystore is set |
 
-On the broker, expose only an `ssl://` transport connector and disable anonymous access
-(e.g. `simpleAuthenticationPlugin` with `anonymousAccessAllowed="false"`, or `jaasAuthenticationPlugin`,
-which has no anonymous access). If you restrict destinations with `authorizationPlugin`, grant the Snowman user
-write on queues `payroll-system-queue` and `invoice-system-queue` and topic `notification-topic`, plus
-read/write/admin on `ActiveMQ.Advisory.>` (the client subscribes to advisory topics when it opens a connection).
+On the broker:
+- expose only an `ssl://` transport connector;
+- disable anonymous access (`simpleAuthenticationPlugin` with `anonymousAccessAllowed="false"`, or `jaasAuthenticationPlugin`,
+  which has no anonymous access);
+- enable `authorizationPlugin` so other authenticated users can't read payroll/invoice data. Grant the Snowman user
+  write on queues `payroll-system-queue` and `invoice-system-queue` and topic `notification-topic`, and
+  read/write/admin on `ActiveMQ.Advisory.>` (the client subscribes to advisory topics on connect). Pre-create the two
+  queues and the topic (e.g. `<destinations>` in `activemq.xml`), or also grant admin on them so the first send can create them.
 
 ### <a name="caching"></a>Caching
 
