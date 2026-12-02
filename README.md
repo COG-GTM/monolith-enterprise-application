@@ -454,7 +454,12 @@ bridged to the topic, and (2) checked only after that last consumer has stopped 
 no bridged send still copies to the live queue, the queue is empty on every broker serving it or
 its remaining messages are bridged to the topic. An empty-queue check made while the consumer still
 reads does not count: a send arriving after it could stay unread on the queue while the seek
-acknowledges its bridged copy. Bridging the backlog does not replace (1); a message left on the
+acknowledges its bridged copy. Stop copying bridged sends to the live queue only after that
+consumer has stopped reading JMS, never before: a send that reached only the bridge queue while the
+consumer still read JMS was never read there, and the seek to the JMS stop would acknowledge its
+Pub/Sub copy unread. No broker serving these queues retires until the live queue and every bridge
+copy queue are empty on it; a message left in a copy queue has no other route to the topic.
+Bridging the backlog does not replace (1); a message left on the
 queue with no Pub/Sub copy is never read. While publishers send to both, each consumer's
 subscription also collects Pub/Sub copies of messages the consumer already processed over JMS, so
 when a consumer switches it first seeks its subscription to the time it stopped reading JMS
