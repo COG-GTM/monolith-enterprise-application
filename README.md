@@ -105,7 +105,8 @@ Apache ActiveMQ is JMS compliant belonging to open source apache foundation. One
 ### <a name="uber-jar"></a>Uber Jar
 
 As part of the deployment process, Application is packaged up in a "uber" runnable executable jar.
-This jar contains all dependencies copied in. And can be easily run from a command line with:
+This jar contains all permissively licensed dependencies copied in; the copyleft ones listed below sit next to it in
+`target/lib/` and `target/drivers/`. It can be run from a command line with:
 
 ```java
 java -jar target/Snowman.jar
@@ -131,7 +132,7 @@ Rather than deploying the application in either a full blown JavaEE application 
 or a Web/JSP Container (Tomcat, Jetty, UnderTow), we embed a HTTP listener into the application in the form of
 "Embedded Jetty". 
 
-All dependencies are bundled/packaged together in an Uber jar file so it works. This means it is therefore
+Dependencies are packaged in the Uber jar (plus the `lib/` and `drivers/` jars it references) so it works. This means it is therefore
 wasn't necessary required to be provided with specific JavaEE dependencies from the JavaEE platform.
 
 ### <a name="database-migration"></a>Database Migration
