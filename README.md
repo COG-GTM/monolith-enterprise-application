@@ -465,8 +465,8 @@ them unread. Copies
 published after the seek time arrive again, which consumers already tolerate. The seek can only
 replay messages the subscription still retains, so each consumer subscription must retain
 messages from that earliest time until the consumer switches: create it with
-`--message-retention-duration` at least the planned gap from the first bridge or direct publish
-to the last consumer switch, plus the longest delay a cutover may slip, and with
+`--message-retention-duration` at least the planned gap from that seek bound (the earlier of the
+consumer's JMS stop and the first direct publish) to the consumer's switch, plus the longest delay a cutover may slip, and with
 `--expiration-period=never`, since by default a subscription with no subscriber activity for 31
 days is deleted with everything it buffered, and with
 `--retain-acked-messages` if anything acknowledges messages on it before the switch (such as
