@@ -583,6 +583,28 @@ public class UserHttpUTest {
     }
 
     @Test
+    public void nonAdminPrednsVerifierCanReadOnlyItsBoundFixture() throws Exception {
+        String prednsAudience = "/projects/123/global/backendServices/654";
+        String verifierSubject = "accounts.google.com:1004";
+        String token = assertion(verifierSubject, "verifier@example.test", prednsAudience, ISSUER, Instant.now(), signingKey);
+        var predns = userMvc(AUDIENCE + "," + prednsAudience);
+        var fixture = new User();
+        fixture.setUserId(42);
+        when(service.findUser("42")).thenReturn(fixture);
+
+        predns.perform(get("/user/42").header(ASSERTION_HEADER, token))
+            .andExpect(status().isForbidden());
+        fixture.setIapSubject(verifierSubject);
+        String body = predns.perform(get("/user/42").header(ASSERTION_HEADER, token))
+            .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+        assertEquals(42, new ObjectMapper().readTree(body).path("userId").asInt());
+        predns.perform(get("/user/1").header(ASSERTION_HEADER, token))
+            .andExpect(status().isForbidden());
+        predns.perform(get("/user/42")).andExpect(status().isUnauthorized());
+        verify(service, times(2)).findUser("42");
+    }
+
+    @Test
     public void rejectsRequestsWhenNoAudienceIsConfigured() throws Exception {
         userMvc("").perform(get("/user/1").header(ASSERTION_HEADER, assertion(OWNER)))
             .andExpect(status().isUnauthorized());

@@ -405,8 +405,9 @@ Resolve any mismatch before allowing Cloud Run writes.
 Before deploying the hardened build on DC, apply the Liquibase changesets on
 DC MySQL, including Quartz (006), `user.iap_subject` (007), and the Quartz
 schema validation (008). It validates the eleven named Quartz JobStore
-base tables, including signed numeric types, string widths, and BLOB capacity;
-other `QRTZ_`-prefixed tables and views do not block it.
+base tables, including signed numeric types, string widths, BLOB capacity,
+and the absence of noncanonical unique indexes. Other `QRTZ_`-prefixed
+tables and views do not block it.
 Resolve any incompatibilities in those JobStore tables before proceeding.
 Pass the [legacy user-delete block gate](#legacy-user-delete-block-gate)
 before backfilling `user.iap_subject` for verified owner mappings and
@@ -679,6 +680,9 @@ verifier from primary backend IAP access and app-admin privileges. Check
 effective grants (including groups and inheritance) on both backends
 using [#86's IAP inheritance preflight](https://github.com/COG-GTM/monolith-enterprise-application/blob/f4c62396935c0ef847ad2d0f95c137e52de9d67d/infra/gcp/README.md#iap-inheritance-preflight);
 do not copy the primary policy or add ordinary readers.
+Before the freeze, complete the [verifier fixture backfill](#verifier-fixture-backfill)
+for that exact user path. An accepted assertion in maintenance does not
+prove the verifier owns the fixture.
 Wait for the certificate to become `ACTIVE` and verify HTTPS hostname
 validation, the live URL map, and the effective IAP policy. Verify the
 live revision's `IAP_AUDIENCE` contains the exact primary and pre-DNS
@@ -690,8 +694,10 @@ client ID registered on the canary backend for caller tokens. Do not send
 browser credentials, cookies, or `Sec-Fetch-Site` in approved canary requests.
 Using a signed-in ordinary production user who is allowed on the primary
 backend but not approved for canaries, require an **IAP HTTP 403** on the
-pre-DNS hostname's GET of a listed fixture path; do not follow redirects or count an
-application-level denial. As an approved programmatic probe principal
+pre-DNS hostname's GET of a listed fixture path; do not follow redirects
+or count an application-level denial. An off-path `GET /app/info` must
+instead receive the logged Cloud Armor HTTP 502, before IAP. As an approved
+programmatic probe principal
 (the designated read-only verifier for a browser-only inventory), send
 a programmatically authenticated `GET /user/{userId}` to the pre-DNS hostname.
 Require HTTP 503
@@ -820,8 +826,15 @@ remove it.
 Before the freeze, record both values and the shared limits from the
 actual serving revision in each environment (identify it from traffic,
 then inspect its container env with `gcloud run revisions describe`).
-Recheck before shifting traffic to any replacement revision. Fail the
-gate on missing or out-of-range values. Do not load-test production.
+Fail the gate on missing or out-of-range values. The maintenance
+revision starts only the health context; its environment does not prove
+that the full application accepted the settings. Before shifting traffic
+to a writable candidate, check both caps and the applicable shared
+limits on that exact revision's environment. Also require a successful
+`GET /app/info` (HTTP 200 and expected app-info JSON) from that revision
+through the approved private 0%-traffic verification tag. A maintenance
+503 or a health-only response is not proof. Keep traffic pinned if either
+check fails. Do not load-test production.
 In isolated staging, if you can control concurrent requests on one
 instance, hold requests up to each
 per-subject cap, confirm the next read from that signed subject gets a
@@ -1002,6 +1015,8 @@ the certificate hostname, private DNS mapping, CA bundle, and channel
 setup for both cutover and in-window return. Encryption without server
 identity verification is not sufficient.
 
+<a name="mysql-replication-commands-by-version"></a>
+
 Configure the DC
 channel at the Cloud SQL GTID or binlog position that matches the final
 cutover state; do not skip or reapply writes. Use the statement names for
@@ -1154,8 +1169,9 @@ Verify health and, now that Cloud SQL is promoted and the API revision
 is out of maintenance, require HTTP 200 on a programmatically authenticated
 `GET /user/{userId}` for an authorized row through the pre-DNS hostname.
 Use the approved programmatic read-probe principal, including the
-designated read-only verifier for a browser-only inventory. The 200
-proves the app accepts the pre-DNS assertion and authorizes the fixture read.
+designated read-only verifier for a browser-only inventory. For the
+verifier, require the expected dedicated fixture ID bound during
+[backfill](#verifier-fixture-backfill); an admin's 200 does not count.
 Also read the approved exact `/client/{id}` fixture with no local
 projects and require the expected upstream project ID. Recheck the
 path-scoped IAP and permanent Cloud Armor denial after promotion.
@@ -1498,6 +1514,41 @@ identity source and populate `user.iap_subject` for that record. Use the full
 verified subject; do not infer the mapping from a current email address or
 automatically bind on first login. Replace any email-based admin configuration
 with the verified subjects of the intended admins; there is no email fallback.
+
+#### Verifier fixture backfill
+
+As part of the 007 ownership backfill, after the legacy delete block
+passes, reserve a dedicated disposable `user` row in DC for the pre-DNS
+read-only verifier. Use its numeric `id` for the exact `/user/{id}` in
+`predns_read_probe_paths`. Verify the full `sub` from a validated
+assertion for the designated verifier and keep it out of
+`IAP_ADMIN_SUBJECTS`. Do not reuse a real user's row or infer the subject
+from an email. Rehearse the binding in staging with its own fixture and
+verified identity.
+
+In an authorized DBA session on the DC schema, set `@verifier_user_id`
+and `@verifier_subject` to the verified fixture ID and full nonempty
+subject. In that same session:
+
+```sql
+START TRANSACTION;
+UPDATE `user`
+SET iap_subject = @verifier_subject
+WHERE id = @verifier_user_id AND iap_subject IS NULL
+  AND CHAR_LENGTH(@verifier_subject) > 0;
+SELECT id FROM `user`
+WHERE id = @verifier_user_id AND CHAR_LENGTH(@verifier_subject) > 0
+  AND CAST(iap_subject AS BINARY) = CAST(@verifier_subject AS BINARY)
+FOR UPDATE;
+```
+
+Commit only if both statements succeed and the verification returns
+exactly the intended ID. Otherwise roll back and stop: a missing row, a
+row bound to a different subject, or a duplicate-key error (subject
+already used on another row) is a failed backfill, not a reason to
+reassign a binding. Re-running with the same ID and subject succeeds
+without changing the row. Record the verified mapping and confirm DMS
+has copied it to Cloud SQL before the post-promotion read.
 
 #### Roll back changeset 007
 

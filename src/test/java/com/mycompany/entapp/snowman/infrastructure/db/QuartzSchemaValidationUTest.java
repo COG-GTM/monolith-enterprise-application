@@ -142,6 +142,14 @@ public class QuartzSchemaValidationUTest {
             "QRTZ_SCHEDULER_STATE DROP PRIMARY KEY, ADD PRIMARY KEY (SCHED_NAME, INSTANCE_NAME)", "AS primary_keys");
     }
 
+    @Test
+    public void onlyTheUniqueIndexCheckRejectsAnExtraUniqueSchedulerName() throws Exception {
+        assertOnlyOneCheckFails("QRTZ_SCHEDULER_STATE ADD UNIQUE INDEX custom_sched_name (SCHED_NAME)",
+            "QRTZ_SCHEDULER_STATE DROP INDEX custom_sched_name", "NON_UNIQUE = 0");
+        assertSchemaChecksAfterAlter("QRTZ_SCHEDULER_STATE ADD INDEX custom_sched_name (SCHED_NAME)",
+            "QRTZ_SCHEDULER_STATE DROP INDEX custom_sched_name", null);
+    }
+
     private static void assertOnlyOneCheckFails(String alterTable, String restoreTable, String expectedCheck)
             throws Exception {
         assertSchemaChecksAfterAlter(alterTable, restoreTable, expectedCheck);
