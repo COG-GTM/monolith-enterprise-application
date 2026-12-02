@@ -178,7 +178,7 @@ from backup instead.
 
 For Cloud SQL schema changes, ship a reviewed forward changeset. Do not use the
 Liquibase update and executor steps until #86's `infra/gcp/liquibase-job.jq` and
-executor identity and [#92's split workflow](https://github.com/COG-GTM/monolith-enterprise-application/blob/4ed361653ed2ce8ff60ceae4884fe24104b4ee8c/.github/workflows/cloud-run-deploy.yml) are merged.
+executor identity and [#92's split workflow](https://github.com/COG-GTM/monolith-enterprise-application/blob/858b88d99d312ea775bf0568ccefd7db4b4bd28e/.github/workflows/cloud-run-deploy.yml) are merged.
 
 For the [digest-pinned release-container rehearsal](https://github.com/COG-GTM/monolith-enterprise-application/blob/40339ea714b377c6f7d079a9988899a32ac188a7/README.md#L527-L652),
 choose authentication per JDBC URL for both `status --verbose` and `update`.
