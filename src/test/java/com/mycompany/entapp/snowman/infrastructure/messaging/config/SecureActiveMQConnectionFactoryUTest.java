@@ -58,7 +58,7 @@ public class SecureActiveMQConnectionFactoryUTest {
                 fail("expected rejection of embedded credentials");
             } catch (IllegalStateException e) {
                 assertTrue(e.getMessage(), e.getMessage().contains("must not contain credentials"));
-                assertFalse(e.getMessage(), e.getMessage().contains("topsecret"));
+                assertFalse(e.getMessage(), e.getMessage().contains("secret"));
             }
         }
     }
