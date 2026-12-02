@@ -122,6 +122,25 @@ or a Web/JSP Container (Tomcat, Jetty, UnderTow), we embed a HTTP listener into 
 All dependencies are bundled/packaged together in an Uber jar file so it works. This means it is therefore
 wasn't necessary required to be provided with specific JavaEE dependencies from the JavaEE platform.
 
+#### HTTPS
+
+Snowman serves its API over HTTPS (TLS 1.2+ only, with HSTS) when a keystore is configured. Supply the keystore
+through environment variables (preferred, so the password is not visible in the process list) or system properties;
+never commit the keystore or its password:
+
+| Environment variable | System property | Default |
+|---|---|---|
+| `SNOWMAN_SSL_KEYSTORE_PATH` | `ssl.keystore.path` | none (HTTPS disabled) |
+| `SNOWMAN_SSL_KEYSTORE_PASSWORD` | `ssl.keystore.password` | none |
+| `SNOWMAN_SSL_KEYMANAGER_PASSWORD` | `ssl.keymanager.password` | keystore password |
+| `SNOWMAN_SSL_KEYSTORE_TYPE` | `ssl.keystore.type` | `PKCS12` |
+| `SNOWMAN_HTTPS_PORT` | `https.port` | `8443` |
+| `SNOWMAN_PORT` | `port` | `8090` |
+| `SNOWMAN_HOST` | `host` | all interfaces |
+
+With a keystore, the plain HTTP port only redirects `GET`/`HEAD` requests to HTTPS and rejects every other method with `403`. Without one, Snowman starts in local development mode:
+plain HTTP bound to `127.0.0.1` only, so it is not reachable from other hosts.
+
 ### <a name="database-migration"></a>Database Migration
 
 Database updates are implemented using patches via changesets with a database migration tool in [liquibase](http://www.liquibase.org/)
@@ -153,10 +172,10 @@ To support horizontal scalability you run multiple instances of the same applica
 You can do this manually like:
 
 ```java
-java -jar -Dport=[port number] target/Snowman.jar
+java -Dport=[port number] -Dhttps.port=[https port number] -jar target/Snowman.jar
 ```
 
-where port number is an unused port
+where both port numbers are unused ports (`https.port` only matters when HTTPS is enabled)
 
 #### Veritcal Scalability a.k.a "Scaling Up"
 
