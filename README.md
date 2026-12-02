@@ -129,8 +129,8 @@ Endpoints annotated with `@RequiresRole` (currently `/employee/**`) require HTTP
 needs the `VIEWER` or `ADMIN` role; create, update and delete need `ADMIN`. Missing or wrong credentials get `401`, an
 authenticated caller without the role gets `403`.
 
-Accounts are read from environment variables (or `-D` system properties); there are no defaults, and with none set every
-protected request is rejected:
+Accounts are read from environment variables; there are no defaults, and with none set every protected request is
+rejected. Do not pass the passwords as `-D` JVM arguments: process arguments are visible to other users on the host.
 
 ```
 export SNOWMAN_SECURITY_ADMIN_USERNAME=...    # snowman.security.admin.username
