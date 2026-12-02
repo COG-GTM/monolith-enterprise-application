@@ -224,7 +224,7 @@ environment variables with these local development defaults:
 | `CLIENT_SYSTEM_CONNECT_TIMEOUT_MS`, `CLIENT_SYSTEM_READ_TIMEOUT_MS` | `2000`, `3000` |
 | `CLIENT_SYSTEM_MAX_CONCURRENT_ENRICHMENTS` | `4`; maximum concurrent upstream project enrichments per instance |
 | `CLIENT_SYSTEM_MAX_PROJECT_SLOTS_PER_CALLER` | `0` (global limits only); positive values cap concurrent project enrichments and shared-enrichment waiters separately per verified IAP subject per instance |
-| `CLIENT_MAX_LOOKUP_SLOTS_PER_CALLER` | `0` (global limits only); a positive value caps the total running and queued client DB lookups per verified IAP subject per instance |
+| `CLIENT_MAX_LOOKUP_SLOTS_PER_CALLER` | `0` (global limits only); a positive value below the worker count caps the total running and queued client DB lookups per verified IAP subject per instance |
 | `API_UNSIGNED_MAX_CONCURRENT_READS` | `4`; shared limit for unsigned DC project and app-info reads, capped to one below the smaller of the JDBC pool and client lookup worker counts. Falls back to `CLIENT_UNSIGNED_MAX_CONCURRENT_READS` if unset. |
 | `QUARTZ_REPORTING_INTERVAL_MS`, `QUARTZ_REPORTING_START_DELAY_MS`, `QUARTZ_THREAD_COUNT` | `5000`, `1000`, `10` |
 | `IAP_AUDIENCE`, `IAP_ADMIN_SUBJECTS` | Unset; operations requiring an IAP assertion fail closed without an audience, and no admins are granted by default |
@@ -511,9 +511,11 @@ have exited; the Quartz table cannot confirm that a RAMJobStore
 scheduler has stopped.
 Cloud Run must leave ownership enforcement unset or set it to `true`.
 Set its `IAP_AUDIENCE` to the exact primary Cloud Run API backend audience
-and the exact pre-DNS and isolated browser canary backend audiences while
-those backends are in use. Separate values with commas. Do not add either
-DC backend audience.
+plus the exact pre-DNS, isolated browser writer-canary, and separate
+programmatic write-canary backend assertion audiences, as applicable
+while those backends are in use. Separate values with commas and verify
+the serving revision against the live backend IDs. Do not add either DC
+backend audience or an OAuth client ID.
 DMS copies the schema, Liquibase changelog, and backfilled
 rows from DC MySQL to Cloud SQL. Before the maintenance restart, confirm the
 DC schema is ready with this read-only check. It must return one row:
@@ -670,10 +672,9 @@ reads only; primary grants do not carry over, and pre-DNS cannot be used
 for writes. Set `predns_read_probe_paths` to the exact numeric fixture
 paths, including the `/user/{userId}` used below. Verify #86's IAP
 condition restricts the host and exact paths, and require a pre-DNS
-Cloud Armor rule that permits only GET on those business routes. #86's
-current permanent priority-10 write deny allows HEAD as well as GET;
-require GET-only enforcement before relying on the verifier. Do not use
-an email header as a substitute: Cloud Armor runs before IAP. Exclude the
+permanent priority-10 Cloud Armor rule that permits only GET on those
+exact business routes. Do not use an email header as a substitute:
+Cloud Armor runs before IAP. Exclude the
 verifier from primary backend IAP access and app-admin privileges. Check
 effective grants (including groups and inheritance) on both backends
 using [#86's IAP inheritance preflight](https://github.com/COG-GTM/monolith-enterprise-application/blob/f4c62396935c0ef847ad2d0f95c137e52de9d67d/infra/gcp/README.md#iap-inheritance-preflight);
@@ -689,7 +690,7 @@ client ID registered on the canary backend for caller tokens. Do not send
 browser credentials, cookies, or `Sec-Fetch-Site` in approved canary requests.
 Using a signed-in ordinary production user who is allowed on the primary
 backend but not approved for canaries, require an **IAP HTTP 403** on the
-canary hostname's `GET /app/info`; do not follow redirects or count an
+pre-DNS hostname's GET of a listed fixture path; do not follow redirects or count an
 application-level denial. As an approved programmatic probe principal
 (the designated read-only verifier for a browser-only inventory), send
 a programmatically authenticated `GET /user/{userId}` to the pre-DNS hostname.
@@ -699,11 +700,17 @@ correlate it with that revision's request log. A request that reaches
 that revision without a valid IAP assertion returns 401 instead. The 503
 proves routing and acceptance of the assertion, not authorization for the
 user row or a successful API read. Record hostname, TLS, routing, audience and
-allow/deny evidence. Before the freeze, use the verifier to send a valid
+allow/deny evidence. #86 must enable request logging with
+`log_config.enable = true` and `sample_rate = 1.0` on
+`google_compute_backend_service.predns` after verifying the
+[password-query log exclusions](#password-query-log-exclusion).
+The pre-DNS gate is blocked until live logging is enabled at that rate.
+Before the freeze, use the verifier to send a valid
 write with disposable fixture data and an off-path business GET on pre-DNS.
-Require the logged Cloud Armor deny for the write and for HEAD of an
-allowed fixture path, and IAP denial for the off-path GET (not a
-maintenance or application error). Verify the verifier also
+Require the logged Cloud Armor deny for the write, HEAD of an
+allowed fixture path, and the off-path GET. Cloud Armor evaluates the
+path before IAP; verify the IAP host/path condition separately. Do not
+count a maintenance or application error. Verify the verifier also
 gets an IAP denial on the primary business endpoint. Do not freeze
 writes until these checks pass.
 
@@ -798,14 +805,18 @@ integer from 1 to one less than the smaller of the global enrichment
 limit (`CLIENT_SYSTEM_MAX_CONCURRENT_ENRICHMENTS`, default 4) and the
 shared waiter limit (8 per project flight). This single value caps
 enrichments and shared waiters separately; waiters have no third knob.
-Set `CLIENT_MAX_LOOKUP_SLOTS_PER_CALLER` to an integer from 1 to one less
-than the combined shared running and queued capacity: the smaller of
-`JDBC_MAXIMUM_POOL_SIZE` (default 10) and 16, plus 4 queue slots. With
-defaults the ranges are 1–3 and 1–13 respectively; 2 is an example for
-both. Zero disables only the per-subject cap, not the shared limits.
+Set `CLIENT_MAX_LOOKUP_SLOTS_PER_CALLER` to an integer from 1 through
+`min(JDBC_MAXIMUM_POOL_SIZE, 16) - 1`. Running and queued lookups both
+consume the per-subject cap, but the four shared queue slots do not
+increase its allowed maximum. Startup rejects a positive cap at or above
+the worker count. With defaults the ranges are 1–3 for projects and
+1–9 for lookups; 2 is an example for both. Zero disables only the
+per-subject cap, not the shared limits.
 Set #86's Terraform inputs `client_system_max_project_slots_per_caller`
-and `client_max_lookup_slots_per_caller`, which map to these environment
-names. Do not set the env manually; the next Terraform apply can remove it.
+and `client_max_lookup_slots_per_caller`. Cutover is blocked until #86's
+`google_cloud_run_v2_service.app` sets both environment variables from
+those inputs. Do not set the env manually; the next Terraform apply can
+remove it.
 Before the freeze, record both values and the shared limits from the
 actual serving revision in each environment (identify it from traffic,
 then inspect its container env with `gcloud run revisions describe`).
@@ -1202,6 +1213,16 @@ If there are programmatic writers, stop before the freeze unless a
 separate, fail-closed production write-canary path has been approved
 and rehearsed. Pre-DNS, the DC verification hostname, the private
 `return-check` tag, and lifting the primary deny are not substitutes.
+Require its dedicated IAP backend's exact assertion audience
+(`/projects/PROJECT_NUMBER/global/backendServices/BACKEND_SERVICE_ID`)
+in the serving revision's `IAP_AUDIENCE`, and verify it against the
+live backend and an authenticated canary read before the freeze.
+Recheck the writable revision before canary writes. #92 at `4ed3616`
+requires this separate path but does not name or configure a backend or
+an audience variable for it. Before cutover, #86 must expose the
+approved backend and wire its distinct audience into the service
+template, and #92 must verify and accept it in the release workflow.
+The browser canary's audience does not substitute for it.
 Run the approved programmatic canaries once the writable API is serving
 on that separate path. Keep routine writers paused and DC in maintenance.
 Browser writers wait for the isolated final-hostname listener after DNS.
@@ -1408,9 +1429,12 @@ Clients must still keep passwords out of URLs because the edge can record the
 URL before the app sees it. The existing persistence limitation in
 `UserDaoImpl.saveUser` is unchanged.
 
+<a name="password-query-log-exclusion"></a>
+
 #86 enables primary load-balancer request logging on its first apply.
 Before that apply, install and verify the `_Default` sink exclusion and
 equivalent exclusions on any other sinks that retain these entries.
+Use the same checks before enabling pre-DNS backend request logging.
 Apply `google_logging_project_exclusion.password_query_requests` separately
 first if needed. Verify the exclusion on both load-balancer and Cloud Run
 request entries. Match Snowman request URLs with a non-empty

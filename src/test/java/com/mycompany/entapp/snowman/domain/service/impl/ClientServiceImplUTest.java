@@ -29,6 +29,7 @@ import org.springframework.beans.factory.BeanCreationException;
 import org.springframework.context.annotation.AnnotationConfigApplicationContext;
 import org.springframework.core.env.MapPropertySource;
 import org.springframework.dao.QueryTimeoutException;
+import org.springframework.dao.TransientDataAccessResourceException;
 import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 
@@ -448,9 +449,9 @@ public class ClientServiceImplUTest {
 
     @Test
     public void capsRunningAndQueuedLookupsPerSubjectBeforeCallingTheRepository() throws Exception {
-        classUnderTest.setLookupWorkers(1);
+        classUnderTest.setLookupWorkers(3);
         classUnderTest.setMaxLookupSlotsPerCaller(2);
-        var workerEntered = new CountDownLatch(1);
+        var workerEntered = new CountDownLatch(3);
         var releaseWorker = new CountDownLatch(1);
         var client = getClient();
         client.setProjects(Set.of(new Project()));
@@ -464,12 +465,14 @@ public class ClientServiceImplUTest {
         ReflectionTestUtils.setField(endpoint, "clientService", classUnderTest);
         var mvc = MockMvcBuilders.standaloneSetup(endpoint).build();
         var lookupExecutor = (ThreadPoolExecutor) ReflectionTestUtils.getField(classUnderTest, "clientLookups");
-        var callers = Executors.newFixedThreadPool(3);
+        var callers = Executors.newFixedThreadPool(5);
         try {
             var first = callers.submit(() -> classUnderTest.getClient(1, "subject-a"));
+            var blockerOne = callers.submit(() -> classUnderTest.getClient(1, "subject-b"));
+            var blockerTwo = callers.submit(() -> classUnderTest.getClient(1, "subject-b"));
             assertTrue(workerEntered.await(2, TimeUnit.SECONDS));
             var queued = callers.submit(() -> classUnderTest.getClient(2, "subject-a"));
-            var other = callers.submit(() -> classUnderTest.getClient(2, "subject-b"));
+            var other = callers.submit(() -> classUnderTest.getClient(2, "subject-c"));
             long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(2);
             while (lookupExecutor.getQueue().size() < 2 && System.nanoTime() < deadline) {
                 Thread.sleep(5);
@@ -479,7 +482,7 @@ public class ClientServiceImplUTest {
                 new IapIdentity.Caller("subject-a", false))).andExpect(status().isServiceUnavailable());
             Mockito.verify(clientRepository, Mockito.never()).getClient(3);
             releaseWorker.countDown();
-            for (var result : List.of(first, queued, other)) {
+            for (var result : List.of(first, blockerOne, blockerTwo, queued, other)) {
                 assertSame(client, result.get(2, TimeUnit.SECONDS));
             }
             assertSame(client, classUnderTest.getClient(2, "subject-a"));
@@ -500,10 +503,75 @@ public class ClientServiceImplUTest {
     public void canExplicitlyDisablePerSubjectCapsForTheGlobalCapacitySmoke() throws Exception {
         try (var context = clientServiceContext(null)) {
             context.getEnvironment().getPropertySources().addFirst(new MapPropertySource("capacity-smoke",
-                Map.of("CLIENT_SYSTEM_MAX_PROJECT_SLOTS_PER_CALLER", "0", "CLIENT_MAX_LOOKUP_SLOTS_PER_CALLER", "0")));
+                Map.of("CLIENT_SYSTEM_MAX_PROJECT_SLOTS_PER_CALLER", "0", "CLIENT_MAX_LOOKUP_SLOTS_PER_CALLER", "0",
+                    "jdbc.maximumPoolSize", "3")));
             context.refresh();
             classUnderTest = context.getBean(ClientServiceImpl.class);
+            assertOverlappingLookups(false);
             assertProjectEnrichmentLimit(4);
+        }
+    }
+
+    @Test
+    public void enabledLookupCapLeavesAWorkerForAnotherSubject() throws Exception {
+        try (var context = clientServiceContext(null)) {
+            context.getEnvironment().getPropertySources().addFirst(new MapPropertySource("lookup-limit",
+                Map.of("jdbc.maximumPoolSize", "3", "CLIENT_MAX_LOOKUP_SLOTS_PER_CALLER", "2")));
+            context.refresh();
+            classUnderTest = context.getBean(ClientServiceImpl.class);
+            assertOverlappingLookups(true);
+        }
+    }
+
+    private void assertOverlappingLookups(boolean capped) throws Exception {
+        var client = getClient();
+        client.setProjects(Set.of(new Project()));
+        var firstTwoEntered = new CountDownLatch(2);
+        var lastEntered = new CountDownLatch(1);
+        var releaseWorkers = new CountDownLatch(1);
+        Mockito.when(clientRepository.getClient(10)).thenAnswer(call -> {
+            firstTwoEntered.countDown();
+            releaseWorkers.await();
+            return client;
+        });
+        Mockito.when(clientRepository.getClient(11)).thenAnswer(call -> {
+            lastEntered.countDown();
+            releaseWorkers.await();
+            return client;
+        });
+        var callers = Executors.newFixedThreadPool(3);
+        try {
+            var first = callers.submit(() -> classUnderTest.getClient(10, "subject-a"));
+            var second = callers.submit(() -> classUnderTest.getClient(10, "subject-a"));
+            assertTrue(firstTwoEntered.await(2, TimeUnit.SECONDS));
+            if (capped) {
+                assertThrows(TransientDataAccessResourceException.class, () -> classUnderTest.getClient(11, "subject-a"));
+                Mockito.verify(clientRepository, Mockito.never()).getClient(11);
+            }
+            var third = callers.submit(() -> classUnderTest.getClient(11, capped ? "subject-b" : "subject-a"));
+            assertTrue(lastEntered.await(2, TimeUnit.SECONDS));
+            releaseWorkers.countDown();
+            for (var result : List.of(first, second, third)) {
+                assertSame(client, result.get(2, TimeUnit.SECONDS));
+            }
+        } finally {
+            releaseWorkers.countDown();
+            callers.shutdownNow();
+        }
+    }
+
+    @Test
+    public void rejectsStartupWhenLookupCapReachesOrExceedsTheWorkerCount() {
+        for (var settings : List.<Map<String, Object>>of(
+                Map.of("jdbc.maximumPoolSize", "3", "CLIENT_MAX_LOOKUP_SLOTS_PER_CALLER", "3"),
+                Map.of("jdbc.maximumPoolSize", "20", "CLIENT_MAX_LOOKUP_SLOTS_PER_CALLER", "16"),
+                Map.of("jdbc.maximumPoolSize", "20", "CLIENT_MAX_LOOKUP_SLOTS_PER_CALLER", "17"))) {
+            try (var context = clientServiceContext(null)) {
+                context.getEnvironment().getPropertySources().addFirst(new MapPropertySource("lookup-limit", settings));
+                var failure = assertThrows(BeanCreationException.class, context::refresh);
+                assertEquals("CLIENT_MAX_LOOKUP_SLOTS_PER_CALLER must be less than the lookup worker count",
+                    failure.getMostSpecificCause().getMessage());
+            }
         }
     }
 

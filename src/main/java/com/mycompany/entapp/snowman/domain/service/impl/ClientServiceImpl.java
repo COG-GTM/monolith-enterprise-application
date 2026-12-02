@@ -17,6 +17,7 @@ import com.mycompany.entapp.snowman.domain.service.UnsignedApiReadBudget;
 import com.mycompany.entapp.snowman.infrastructure.db.ClientLookupDeadline;
 import com.mycompany.entapp.snowman.infrastructure.rest.mappers.ProjectResourceMapper;
 import com.mycompany.entapp.snowman.infrastructure.rest.resources.ProjectResource;
+import jakarta.annotation.PostConstruct;
 import jakarta.annotation.PreDestroy;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -147,6 +148,13 @@ public class ClientServiceImpl implements ClientService {
             throw new IllegalArgumentException("CLIENT_MAX_LOOKUP_SLOTS_PER_CALLER must be nonnegative");
         }
         maxLookupSlotsPerCaller = limit;
+    }
+
+    @PostConstruct
+    void validateLookupSlotsPerCaller() {
+        if (maxLookupSlotsPerCaller > 0 && maxLookupSlotsPerCaller >= clientLookups.getMaximumPoolSize()) {
+            throw new IllegalArgumentException("CLIENT_MAX_LOOKUP_SLOTS_PER_CALLER must be less than the lookup worker count");
+        }
     }
 
     @Value("${client.system.projectsUrl:http://localhost:8080/client-system/client/{clientId}/projects}")
