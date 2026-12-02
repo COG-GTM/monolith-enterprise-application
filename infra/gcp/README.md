@@ -765,7 +765,7 @@ Before the DMS job starts its full dump and before deploying the hardened DC
 build, run Liquibase on **DC MySQL** to apply
 `snowman:006-quartz-jobstore`, `snowman:007-user-iap-subject`, and
 `snowman:008-validate-quartz-jobstore` (and any pending prerequisites).
-Use the changelog from PR #89 commit `40339ea` or later: changeset 008
+Use the changelog from PR #89 commit `eabadde` or later: changeset 008
 rejects undersized Quartz JobStore columns. Before freezing writes, query
 both DC MySQL and Cloud SQL `information_schema.COLUMNS` and require all
 13 Quartz timestamp/long columns to have `DATA_TYPE = 'bigint'`:
@@ -1073,7 +1073,7 @@ header is not a trusted IAP identity at the point Armor evaluates it.
 Complete the [IAP inheritance preflight](#iap-inheritance-preflight)
 for the pre-DNS backend before enabling its host mapping.
 
-Use a Cloud Run image containing PR #89 commit `40339ea` or later with
+Use a Cloud Run image containing PR #89 commit `eabadde` or later with
 comma-separated IAP audience support and IAP checked before maintenance
 draining. Before using #92 to release with
 pre-DNS enabled, require its preflight to verify the main backend audience
@@ -1128,7 +1128,7 @@ and `CLIENT_MAX_LOOKUP_SLOTS_PER_CALLER` on the Cloud Run API template for
 normal, maintenance, recovery and canary revisions. Project slots must be
 from 1 to `min(CLIENT_SYSTEM_MAX_CONCURRENT_ENRICHMENTS, 8) - 1` (1–3
 with Terraform's limit of 4). Lookup slots must be from 1 to
-`min(JDBC_MAXIMUM_POOL_SIZE, 16) + 4 - 1` (1–13 with Terraform's pool
+`min(JDBC_MAXIMUM_POOL_SIZE, 16) - 1` (1–9 with Terraform's pool
 size of 10). Terraform sets both shared limits on the API template and
 uses those same values to validate the caps. Zero disables only
 the per-subject cap and is not allowed in deployment inputs. Do not set
@@ -2570,7 +2570,7 @@ for another rehearsal, leave its configured audiences in place.
 
 ### Rehearse the Liquibase status job in staging
 
-For the separate [release-container rehearsal from #89](https://github.com/COG-GTM/monolith-enterprise-application/blob/40339ea714b377c6f7d079a9988899a32ac188a7/README.md),
+For the separate [release-container rehearsal from #89](https://github.com/COG-GTM/monolith-enterprise-application/blob/eabadde71a84baf9e13920388a59778f725685db/README.md),
 choose authentication per JDBC URL for both `status --verbose` and `update`.
 For any Cloud SQL socket-factory URL, set `LIQUIBASE_ADC_FILE` to an
 absolute path readable by the container user and usable without host-only
@@ -2977,7 +2977,7 @@ backend and stop if anyone other than the canary principal has access.
    [outage-forced fence](#outage-forced-failback-fence) below instead of
    the maintenance rollout and drain; still use the shared database fence
    in step 5. Otherwise pause CI deployments and use a Snowman image built
-   from PR #89 commit `40339ea` or later that retains the maintenance and
+   from PR #89 commit `eabadde` or later that retains the maintenance and
    Quartz switches.
    Before applying the maintenance revision, start time-bounded Cloud Monitoring snoozes for
    the Cloud Run API backend 5xx alert and the main signed-in IAP synthetic
@@ -4509,7 +4509,7 @@ opening tag access.
 
 The verifier connects directly from the VPC and bypasses Cloud Armor.
 Cloud Run Invoker is service-wide and cannot restrict methods, paths, or
-tags. Use a build containing #89 at `40339ea` or its equivalent: on Cloud
+tags. Use a build containing #89 at `eabadde` or its equivalent: on Cloud
 Run, the app requires a verified IAP JWT on every path except exact
 `/health`, `/health/` and `/app/info`. That includes reads on protected
 paths and writes to `/employee`. A Cloud Run invoker token is not an IAP

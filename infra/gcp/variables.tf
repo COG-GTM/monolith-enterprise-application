@@ -547,7 +547,7 @@ locals {
   jdbc_maximum_pool_size                   = 10
   client_system_max_concurrent_enrichments = 4
   client_system_max_project_slots_limit    = min(local.client_system_max_concurrent_enrichments, 8) - 1
-  client_max_lookup_slots_limit            = min(local.jdbc_maximum_pool_size, 16) + 4 - 1
+  client_max_lookup_slots_limit            = min(local.jdbc_maximum_pool_size, 16) - 1
 }
 
 variable "client_system_max_project_slots_per_caller" {

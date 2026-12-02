@@ -2026,7 +2026,7 @@ run "enable_cloud_run_after_reverse_replica_retirement" {
 
   variables {
     client_system_max_project_slots_per_caller = 3
-    client_max_lookup_slots_per_caller         = 13
+    client_max_lookup_slots_per_caller         = 9
 
     rollback_window_open    = false
     reverse_replica_retired = true
@@ -2049,7 +2049,7 @@ run "enable_cloud_run_after_reverse_replica_retirement" {
       if contains(["CLIENT_SYSTEM_MAX_PROJECT_SLOTS_PER_CALLER", "CLIENT_MAX_LOOKUP_SLOTS_PER_CALLER"], env.name)
       } == {
       CLIENT_SYSTEM_MAX_PROJECT_SLOTS_PER_CALLER = "3"
-      CLIENT_MAX_LOOKUP_SLOTS_PER_CALLER         = "13"
+      CLIENT_MAX_LOOKUP_SLOTS_PER_CALLER         = "9"
     }
     error_message = "Normal API revisions must retain both configured per-subject limits at their accepted upper bounds."
   }
@@ -2126,7 +2126,7 @@ run "reject_fairness_caps_above_shared_capacity_bounds" {
 
   variables {
     client_system_max_project_slots_per_caller = 4
-    client_max_lookup_slots_per_caller         = 14
+    client_max_lookup_slots_per_caller         = 10
   }
 
   expect_failures = [var.client_system_max_project_slots_per_caller, var.client_max_lookup_slots_per_caller]
