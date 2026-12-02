@@ -19,6 +19,7 @@ public class SecureActiveMQConnectionFactoryUTest {
     public void acceptsAuthenticatedTlsBroker() {
         newFactory("ssl://broker.internal:61617", "snowman", "s3cret").afterPropertiesSet();
         newFactory("ssl://broker.internal:61617?socket.enabledProtocols=TLSv1.2", "snowman", "s3cret").afterPropertiesSet();
+        newFactory("ssl://broker.internal:61617?jms.clientIDPrefix=password-reset", "snowman", "s3cret").afterPropertiesSet();
     }
 
     @Test
@@ -49,7 +50,7 @@ public class SecureActiveMQConnectionFactoryUTest {
     @Test
     public void rejectsCredentialsEmbeddedInUrl() {
         for (String url : new String[]{"ssl://snowman:topsecret@broker:61617", "ssl://broker:61617?jms.password=topsecret",
-                "ssl://broker:61617?socket.keyStorePassword=topsecret"}) {
+                "ssl://broker:61617?socket.keyStorePassword=topsecret", "ssl://broker:61617?jms.pass%77ord=topsecret"}) {
             try {
                 new SecureActiveMQConnectionFactory(url);
                 fail("expected rejection of embedded credentials");

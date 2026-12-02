@@ -10,8 +10,10 @@ import org.springframework.beans.factory.InitializingBean;
 
 import javax.net.ssl.KeyManager;
 import javax.net.ssl.TrustManager;
+import java.io.UnsupportedEncodingException;
 import java.net.URI;
 import java.net.URISyntaxException;
+import java.net.URLDecoder;
 import java.util.Locale;
 
 /**
@@ -87,11 +89,28 @@ public class SecureActiveMQConnectionFactory extends ActiveMQSslConnectionFactor
         } catch (URISyntaxException e) {
             throw new IllegalStateException("JMS broker URL is not a valid URI");
         }
-        String query = uri.getRawQuery();
-        if (uri.getRawUserInfo() != null || (query != null && query.toLowerCase(Locale.ROOT).contains("password"))) {
+        if (uri.getRawUserInfo() != null || hasPasswordOption(uri.getRawQuery())) {
             throw new IllegalStateException("JMS broker URL must not contain credentials; use JMS_USERNAME and JMS_PASSWORD");
         }
         return url;
+    }
+
+    private static boolean hasPasswordOption(String rawQuery) {
+        if (rawQuery == null) {
+            return false;
+        }
+        for (String option : rawQuery.split("&")) {
+            String name = option.split("=", 2)[0];
+            try {
+                name = URLDecoder.decode(name, "UTF-8");
+            } catch (UnsupportedEncodingException | IllegalArgumentException e) {
+                return true;
+            }
+            if (name.toLowerCase(Locale.ROOT).contains("password")) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private static String schemeOf(String url) {
