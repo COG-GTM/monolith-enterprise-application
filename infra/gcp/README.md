@@ -250,7 +250,7 @@ an adapter tries to publish. Resumed callbacks include initial connections
 during healthy rollouts, so their count alone does not indicate recovery.
 
 The rehearsal project's counter `snowman_dual_publish_unconfirmed` tracks the
-[#96 at `de48702`](https://github.com/COG-GTM/monolith-enterprise-application/commit/de48702)
+[#96 at `926f352`](https://github.com/COG-GTM/monolith-enterprise-application/commit/926f352)
 ERROR event emitted once when a Pub/Sub copy is not confirmed after
 ActiveMQ accepts the message. `snowman_dual_publish_confirmed` counts
 the INFO event from `com.mycompany.entapp.snowman.messaging.DualPublishConfirmed`
@@ -388,11 +388,12 @@ conditions in order:
    stops reading JMS. Only then stop copying to the live queue.
 2. After the last consumer stops reading JMS and no bridged send still
    copies to the live queue, verify the queue is empty on every broker
-   serving it or bridge its remaining backlog to the matching topic.
-   An earlier empty-queue check does not count. Bridging the backlog does
-   not satisfy the first condition. Recheck every broker for new unhandled
-   messages immediately before switching; if any appear, repeat the drain
-   and recheck.
+   serving it or republish each message left on the live queue to the
+   matching topic. Only a publish after the seek time counts; a pre-stop
+   bridge copy does not count as bridging the backlog. An earlier
+   empty-queue check does not count. Bridging the backlog does not satisfy
+   the first condition. Recheck every broker for new unhandled messages
+   immediately before switching; if any appear, repeat the drain and recheck.
 
 Before retiring a broker serving these queues, verify that every JMS send
 to these queues has stopped, including sends that still feed a bridge copy

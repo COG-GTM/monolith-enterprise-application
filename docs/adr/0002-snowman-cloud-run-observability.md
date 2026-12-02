@@ -794,7 +794,7 @@ the structured application events on stdout that feed the integration
 counters, or affect native backend metrics and probe results.
 
 The rehearsal project's dual-publish counters track each
-[#96 at `de48702`](https://github.com/COG-GTM/monolith-enterprise-application/commit/de48702)
+[#96 at `926f352`](https://github.com/COG-GTM/monolith-enterprise-application/commit/926f352)
 `DualPublishUnconfirmed` ERROR and `DualPublishConfirmed` INFO after ActiveMQ
 accepts the message. Both loggers stay at their respective levels regardless
 of `LOG_LEVEL`. #96 pins gRPC/Netty frame logging at INFO so
@@ -895,8 +895,10 @@ hold: first, every JMS send to the queue is stopped or bridged to the
 matching Pub/Sub topic, including Snowman's own `both` dual-publish sends;
 second, after the last consumer stops reading JMS and no bridged send
 still copies to the live queue, the queue is empty on every serving broker
-or its backlog is bridged to the matching topic. An earlier empty-queue
-check does not count. Keep copying bridged sends to the live queue until
+or each message left on the live queue is republished to the matching
+topic. Only a publish after the seek time counts; a pre-stop bridge copy
+does not count as bridging the backlog. An earlier empty-queue check does
+not count. Keep copying bridged sends to the live queue until
 the last consumer stops reading JMS, then stop copying to that queue
 before checking the drain. Bridging the backlog does not satisfy the
 first condition. Before switching, recheck every broker for new unhandled
