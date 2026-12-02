@@ -3187,8 +3187,9 @@ backend and stop if anyone other than the canary principal has access.
    Confirm the plan leaves Cloud Run unchanged, moves the primary and retained
    hostnames' API defaults and URL-map tests to the DC API backend, keeps
    exact `/health` unauthenticated only on the primary and configured
-   pre-DNS hostname, and leaves the verification hostname read-only. Leave
-   the URL map's top-level default on Cloud Run. Do not edit these routes
+   pre-DNS hostname, and leaves the verification hostname read-only. Require
+   the URL map's top-level default to follow the same fenced DC API backend
+   so unmatched hostnames cannot fall through to Cloud Run. Do not edit these routes
    outside Terraform as part of ticket 9.
    The pre-provisioned `iap_access_members` grants on the DC API backend
    serve the primary and retained API hostnames. Migrated read-only

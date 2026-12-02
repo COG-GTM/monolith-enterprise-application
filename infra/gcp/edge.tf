@@ -624,7 +624,7 @@ locals {
 
 resource "google_compute_url_map" "app" {
   name            = local.snowman_name
-  default_service = google_compute_backend_service.app.id
+  default_service = local.active_api_backend
 
   host_rule {
     hosts        = [lower(var.domain)]

@@ -4745,7 +4745,7 @@ run "route_primary_api_and_health_to_dc" {
 
   assert {
     condition = (
-      google_compute_url_map.app.default_service == google_compute_backend_service.app.id &&
+      google_compute_url_map.app.default_service == google_compute_backend_service.dc_api[0].id &&
       one([for matcher in google_compute_url_map.app.path_matcher : matcher.default_service if matcher.name == "snowman"]) == google_compute_backend_service.dc_api[0].id &&
       toset(one([for host in google_compute_url_map.app.host_rule : host.hosts if host.path_matcher == "snowman-retained-api"])) == toset(["old.snowman.example.org"]) &&
       one([for matcher in google_compute_url_map.app.path_matcher : matcher.default_service if matcher.name == "snowman-retained-api"]) == google_compute_backend_service.dc_api[0].id &&
@@ -4761,7 +4761,7 @@ run "route_primary_api_and_health_to_dc" {
       } &&
       one([for test in google_compute_url_map.app.test : test.service if test.host == "verify.snowman.example.org" && test.path == "/user/1"]) == google_compute_backend_service.dc_verification[0].id
     )
-    error_message = "Failback must update the primary hostname's route and test expectations together without changing the unmatched-host default or verification route."
+    error_message = "Failback must send unmatched hosts and primary API paths to the fenced DC API without changing the separate verification route."
   }
 
   assert {
@@ -4913,6 +4913,7 @@ run "restore_read_only_dc_routes_after_failed_cloud_run_return" {
 
   assert {
     condition = (
+      google_compute_url_map.app.default_service == google_compute_backend_service.dc_api[0].id &&
       one([for matcher in google_compute_url_map.app.path_matcher : matcher.default_service if matcher.name == "snowman"]) == google_compute_backend_service.dc_api[0].id &&
       one(flatten([for matcher in google_compute_url_map.app.path_matcher : [for rule in matcher.path_rule : rule.service if one(rule.paths) == "/health"] if matcher.name == "snowman"])) == google_compute_backend_service.dc_health[0].id &&
       one([for rule in google_compute_security_policy.app["dc-api"].rule : rule.action == "deny(502)" && !rule.preview if rule.priority == 10]) &&
