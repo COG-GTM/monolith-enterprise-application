@@ -688,12 +688,13 @@ run "protected_foundation" {
   assert {
     condition = tomap({
       for env in google_cloud_run_v2_service.app.template[0].containers[0].env : env.name => env.value
-      if contains(["CLIENT_SYSTEM_MAX_CONCURRENT_ENRICHMENTS", "REQUEST_BODY_READ_TIMEOUT_MS"], env.name)
+      if contains(["CLIENT_SYSTEM_MAX_CONCURRENT_ENRICHMENTS", "JDBC_MAXIMUM_POOL_SIZE", "REQUEST_BODY_READ_TIMEOUT_MS"], env.name)
       }) == tomap({
       CLIENT_SYSTEM_MAX_CONCURRENT_ENRICHMENTS = "4"
+      JDBC_MAXIMUM_POOL_SIZE                   = "10"
       REQUEST_BODY_READ_TIMEOUT_MS             = "10000"
     })
-    error_message = "Pin the upstream enrichment limit and request body read timeout on the Cloud Run revision."
+    error_message = "Pin both shared fairness capacities and the request body read timeout on the Cloud Run revision."
   }
 
   assert {
@@ -2051,6 +2052,17 @@ run "enable_cloud_run_after_reverse_replica_retirement" {
       CLIENT_MAX_LOOKUP_SLOTS_PER_CALLER         = "13"
     }
     error_message = "Normal API revisions must retain both configured per-subject limits at their accepted upper bounds."
+  }
+
+  assert {
+    condition = {
+      for env in google_cloud_run_v2_service.app.template[0].containers[0].env : env.name => env.value
+      if contains(["JDBC_MAXIMUM_POOL_SIZE", "CLIENT_SYSTEM_MAX_CONCURRENT_ENRICHMENTS"], env.name)
+      } == {
+      JDBC_MAXIMUM_POOL_SIZE                   = "10"
+      CLIENT_SYSTEM_MAX_CONCURRENT_ENRICHMENTS = "4"
+    }
+    error_message = "Normal API revisions must use the shared capacities that determine the fairness cap bounds."
   }
 }
 

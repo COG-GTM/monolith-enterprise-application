@@ -133,6 +133,11 @@ resource "google_cloud_run_v2_service" "app" {
       }
 
       env {
+        name  = "JDBC_MAXIMUM_POOL_SIZE"
+        value = tostring(local.jdbc_maximum_pool_size)
+      }
+
+      env {
         name  = "JMS_BROKER_URL"
         value = var.jms_broker_url
       }

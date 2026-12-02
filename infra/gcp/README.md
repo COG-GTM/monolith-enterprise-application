@@ -1128,11 +1128,13 @@ and `CLIENT_MAX_LOOKUP_SLOTS_PER_CALLER` on the Cloud Run API template for
 normal, maintenance, recovery and canary revisions. Project slots must be
 from 1 to `min(CLIENT_SYSTEM_MAX_CONCURRENT_ENRICHMENTS, 8) - 1` (1–3
 with Terraform's limit of 4). Lookup slots must be from 1 to
-`min(JDBC_MAXIMUM_POOL_SIZE, 16) + 4 - 1` (1–13 with the app default pool
-of 10, which Terraform uses to validate the input). Zero disables only
+`min(JDBC_MAXIMUM_POOL_SIZE, 16) + 4 - 1` (1–13 with Terraform's pool
+size of 10). Terraform sets both shared limits on the API template and
+uses those same values to validate the caps. Zero disables only
 the per-subject cap and is not allowed in deployment inputs. Do not set
-these caps or override the shared limits out of band. Verify the effective values on the approved revisions in both
-environments against the Terraform inputs; the image digest alone does
+these caps or override the shared limits out of band. Verify the effective
+caps and both shared limits on the approved revisions in both environments
+against the Terraform configuration; the image digest alone does
 not prove the caps are enabled. In staging, use approved test identities and
 disposable fixtures to verify that an over-limit request returns HTTP 503
 and another verified subject can still complete an authorized lookup
