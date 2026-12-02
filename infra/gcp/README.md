@@ -250,7 +250,7 @@ an adapter tries to publish. Resumed callbacks include initial connections
 during healthy rollouts, so their count alone does not indicate recovery.
 
 The rehearsal project's counter `snowman_dual_publish_unconfirmed` tracks the
-[#96 at `620a433`](https://github.com/COG-GTM/monolith-enterprise-application/commit/620a433)
+[#96 at `de48702`](https://github.com/COG-GTM/monolith-enterprise-application/commit/de48702)
 ERROR event emitted once when a Pub/Sub copy is not confirmed after
 ActiveMQ accepts the message. `snowman_dual_publish_confirmed` counts
 the INFO event from `com.mycompany.entapp.snowman.messaging.DualPublishConfirmed`
@@ -394,8 +394,10 @@ conditions in order:
    messages immediately before switching; if any appear, repeat the drain
    and recheck.
 
-Do not retire a broker serving these queues until the live queue and every
-bridge copy queue are empty on that broker. Transport and dual-publish
+Before retiring a broker serving these queues, verify that every JMS send
+to these queues has stopped, including sends that still feed a bridge copy
+queue. Only after all sends have stopped, verify that the live queue and
+every bridge copy queue are empty on that broker. Transport and dual-publish
 counters do not report queue depth and cannot verify this gate.
 
 Before starting Pub/Sub consumption, each consumer must seek its subscription
