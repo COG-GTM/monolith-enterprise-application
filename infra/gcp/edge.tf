@@ -7,6 +7,7 @@ locals {
   health_read                = "request.path == '${local.health_path}' && (request.method == 'GET' || request.method == 'HEAD')"
   api_policy_keys            = ["app", "predns", "dc-api", "dc-writer", "browser-canary"]
   api_read_only_expression   = "(request.method != 'GET' && request.method != 'HEAD') || request.path.urlDecode().lower().matches('^/project(;[^/]*)?/[^/]+/delete(;[^/]*)?/?$')"
+  predns_deny_expression     = "request.method != 'GET' || !request.path.matches('^(${join("|", var.predns_read_probe_paths)})$')"
   primary_reader_iap_scopes = {
     for member, paths in var.primary_reader_iap_members :
     member => "request.host == ${jsonencode(lower(var.domain))} && (${join(" || ", [for path in coalesce(paths, toset([])) : "request.path == ${jsonencode(path)}"])})"
@@ -115,11 +116,11 @@ resource "google_compute_security_policy" "app" {
       action      = "deny(502)"
       priority    = 10
       preview     = false
-      description = "Keep pre-DNS permanently and the primary API temporarily read-only"
+      description = each.key == "predns" ? "Keep pre-DNS restricted to exact GET probes" : "Keep the primary API temporarily read-only"
 
       match {
         expr {
-          expression = local.api_read_only_expression
+          expression = each.key == "predns" ? local.predns_deny_expression : local.api_read_only_expression
         }
       }
     }

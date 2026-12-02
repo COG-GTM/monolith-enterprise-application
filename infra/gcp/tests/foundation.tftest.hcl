@@ -4659,8 +4659,8 @@ run "route_primary_api_and_health_to_dc" {
       one(google_compute_backend_service.app.log_config).enable &&
       one(google_compute_backend_service.app.log_config).sample_rate == 1 &&
       length([for rule in google_compute_security_policy.app["app"].rule : rule if rule.priority == 10 && rule.action == "deny(502)" && !rule.preview]) == 1 &&
-      toset(google_compute_security_policy.app["predns"].rule) == toset([
-        for rule in google_compute_security_policy.app["app"].rule : rule if rule.priority != 1020
+      toset([for rule in google_compute_security_policy.app["predns"].rule : rule if rule.priority != 10]) == toset([
+        for rule in google_compute_security_policy.app["app"].rule : rule if !contains([10, 1020], rule.priority)
       ])
     )
     error_message = "Log every primary request and keep both host write denies and the primary-only paging probe rule."
@@ -6067,7 +6067,7 @@ run "grant_ci_backend_reader_on_optional_predns_backend" {
   }
 }
 
-run "deny_predns_writes_after_promotion_without_cutover_fences" {
+run "allow_only_exact_predns_get_probes_after_promotion_without_cutover_fences" {
   command = plan
 
   variables {
@@ -6115,9 +6115,9 @@ run "deny_predns_writes_after_promotion_without_cutover_fences" {
       one([
         for rule in google_compute_security_policy.app["predns"].rule : one(one(rule.match).expr).expression
         if rule.priority == 10 && rule.action == "deny(502)" && !rule.preview
-      ]) == "(request.method != 'GET' && request.method != 'HEAD') || request.path.urlDecode().lower().matches('^/project(;[^/]*)?/[^/]+/delete(;[^/]*)?/?$')"
+      ]) == "request.method != 'GET' || !request.path.matches('^(/client/12|/user/34)$')"
     )
-    error_message = "Pre-DNS must deny writes after promotion even without the cutover or return fences."
+    error_message = "Pre-DNS must deny writes, HEAD and off-path GET even without the cutover or return fences."
   }
 }
 
@@ -6175,7 +6175,7 @@ run "fence_predns_and_primary_for_return" {
       try(one([
         for rule in google_compute_security_policy.app[key].rule : one(one(rule.match).expr).expression
         if rule.priority == 10 && rule.action == "deny(502)" && !rule.preview
-      ]), null) == "(request.method != 'GET' && request.method != 'HEAD') || request.path.urlDecode().lower().matches('^/project(;[^/]*)?/[^/]+/delete(;[^/]*)?/?$')"
+      ]), null) == (key == "predns" ? "request.method != 'GET' || !request.path.matches('^(/client/12|/user/34)$')" : "(request.method != 'GET' && request.method != 'HEAD') || request.path.urlDecode().lower().matches('^/project(;[^/]*)?/[^/]+/delete(;[^/]*)?/?$')")
     ])
     error_message = "Both Cloud Run API policies must deny writes and the legacy project-delete path during return."
   }
@@ -6220,7 +6220,7 @@ run "overlap_forced_and_method_specific_api_denies" {
         try(one([
           for rule in google_compute_security_policy.app[key].rule : one(one(rule.match).expr).expression
           if rule.priority == 10
-        ]), null) == "(request.method != 'GET' && request.method != 'HEAD') || request.path.urlDecode().lower().matches('^/project(;[^/]*)?/[^/]+/delete(;[^/]*)?/?$')"
+        ]), null) == (key == "predns" ? "request.method != 'GET' || !request.path.matches('^(/client/12|/user/34)$')" : "(request.method != 'GET' && request.method != 'HEAD') || request.path.urlDecode().lower().matches('^/project(;[^/]*)?/[^/]+/delete(;[^/]*)?/?$')")
       ])
     )
     error_message = "Installing the return deny must retain the forced deny and restored IAM on both API hosts."

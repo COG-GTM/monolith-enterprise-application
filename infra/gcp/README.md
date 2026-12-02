@@ -1061,8 +1061,10 @@ freeze, verify in staging that an approved return probe principal can read
 that fixture with the intended authorization, and verify the production
 fixture and principal are available. Do not retain pre-DNS for return
 without that read path and principal. The conditions
-scope each grant to the pre-DNS host and those paths; Cloud Armor enforces
-the method restriction. Do not grant access to ordinary readers, copy
+scope each grant to the pre-DNS host and those paths. IAP conditions do
+not expose the request method, so Cloud Armor admits only GET on those
+exact paths to the pre-DNS API. The separate `/health` backend is unchanged.
+Do not grant access to ordinary readers, copy
 `iap_access_members`, or reuse general access groups. On this global
 external Application Load Balancer, Cloud Armor runs before IAP, so an email
 header is not a trusted IAP identity at the point Armor evaluates it.
@@ -1097,7 +1099,7 @@ certificate, maps only this hostname's API to the dedicated
 backend as the primary hostname. Both IAP backends reach the same Cloud
 Run service through separate NEGs and have separate Cloud Armor policies
 with the same baseline WAF rules. Pre-DNS has an enforced priority-10
-write deny for its entire life, independent of the cutover and return
+deny for all but exact allowlisted GET probes, independent of the cutover and return
 flags. Install the primary `cutover_api_read_only` deny before promotion
 and keep it, and the read-only pre-DNS policy, through all post-promotion
 checks. `return_api_read_only` sets the same deny on the primary; pre-DNS
@@ -1191,13 +1193,13 @@ or start the freeze until this check passes.
 
 Publish its A record using `terraform output -raw load_balancer_ip` and
 wait for the certificate to be active. Verify trusted HTTPS. In staging,
-send an unsigned `GET /user/{userId}` through the pre-DNS load balancer
+send an unsigned GET on an allowlisted path through the pre-DNS load balancer
 without following redirects. Require an IAP-generated HTTP 401 or an
 HTTP 302 to Google sign-in. Rely on #89's maintenance tests for the
 app-level 401; do not enable the default URL to test it. Verify that an
 ordinary signed-in production user not approved for this canary receives
-an IAP-generated HTTP 403 (`X-Goog-IAP-Generated-Response: true`) on the
-pre-DNS API. From an approved programmatic probe identity, send a signed-in
+an IAP-generated HTTP 403 (`X-Goog-IAP-Generated-Response: true`) on an
+allowlisted pre-DNS GET. From an approved programmatic probe identity, send a signed-in
 `GET /user/{userId}` on pre-DNS without following redirects. For a browser-only
 inventory, use the designated programmatic verifier and the known client
 from the step 5 enrichment check instead (`GET /client/{id}`). Require
@@ -1205,6 +1207,14 @@ HTTP 503 with `Retry-After: 60` and correlate the request with a 503 in
 the intended Cloud Run maintenance revision's request log. This verifies
 that the revision accepted the IAP assertion before draining the request;
 it does not verify access to the requested row.
+Before the freeze, use that same pre-DNS verifier credential to send a
+bodyless POST and a HEAD on its allowed probe path, then a GET on an
+unlisted numeric fixture path. In staging and production require HTTP
+502 for each, with a matching Cloud Armor priority-10 denial and no
+matching Cloud Run request. Use the [priority-10 evidence and temporary
+pre-DNS logging procedure](#hand-off-the-cloud-run-api-fence) below,
+including the password-query exclusions and restoring logging to disabled.
+Do not freeze writes if any negative probe fails.
 Require the signed-in HTTP 200 with the expected authorized data after
 promotion and before DNS, as in step 5 below.
 Stop before the freeze if any check fails. Leave the hostname attached
@@ -2048,11 +2058,10 @@ writes fenced; do not grant execution back to CI.
    After promotion and before DNS, repeat the
    ordinary signed-in user's IAP-generated HTTP 403 check on the
    pre-DNS API on an allowed GET path; stop if it does not pass.
-   Using the approved probe credential, require a GET on an unlisted
-   numeric fixture path to be denied by IAP and a bodyless POST to the
-   admitted client path to receive HTTP 502 with no matching app request.
-   Verify the live enforced priority-10 rule and stop if any write can
-   reach the app through pre-DNS. Keep DC in maintenance.
+   Using the approved probe credential, repeat the pre-freeze POST,
+   HEAD and unlisted GET probes and require the same Cloud Armor
+   priority-10 denial evidence for all three. Stop if any non-GET or
+   unlisted request can reach the app through pre-DNS. Keep DC in maintenance.
    Do not send write canaries to pre-DNS. Each writer's pre-freeze primary
    IAP sign-off and staging write rehearsal are required before DNS; run
    live writes after DNS via the isolated final-hostname listener.
@@ -4284,10 +4293,14 @@ pre-DNS policy. In the Cloud Run-only PITR rehearsal, enter step 2 with
 `cutover_reverse_replication_verified = false`, and
 `cutover_reverse_replication_instance_name = null`. Record live policy
 evidence from each applicable policy after step 2 and again after step 3:
-each must show a non-preview priority-10 `deny(502)` with the exact expression
+each must show a non-preview priority-10 `deny(502)`. On the primary,
+require the exact expression
 `(request.method != 'GET' && request.method != 'HEAD') || request.path.urlDecode().lower().matches('^/project(;[^/]*)?/[^/]+/delete(;[^/]*)?/?$')`.
 The path clause also denies legacy project deletes sent with GET or HEAD;
-it does not affect ordinary reads. Confirm priority 0
+it does not affect ordinary reads. On pre-DNS require
+`request.method != 'GET' || !request.path.matches('^(PATH1|PATH2)$')`
+with the alternation containing only the configured exact
+`predns_read_probe_paths`. Confirm priority 0
 is present in the first check and absent in the second, with priority 10
 unchanged. Rehearse the return-from-DC checks in step 3 and retain the
 matching request logs. Do not proceed in production without passing
@@ -4297,7 +4310,8 @@ the return.
 **Priority-10 log evidence:** Send a signed `GET /project/{id}/delete`
 using a verified unused numeric project ID, and a signed non-GET/HEAD
 write canary with disposable data. Require HTTP 502 and a matching load
-balancer request log for each denial. Correlate the exact hostname,
+balancer request log for each denial. On pre-DNS also exercise HEAD on an
+allowed probe path and GET on an unlisted numeric fixture path. Correlate the exact hostname,
 method, path, and a unique non-secret User-Agent for each probe.
 Require `jsonPayload.enforcedSecurityPolicy.outcome="DENY"`,
 `jsonPayload.enforcedSecurityPolicy.name` equal to `snowman` on the
@@ -4348,8 +4362,9 @@ if a plan or live check does not match the step.
    access if configured. The permanent pre-DNS rule must not change. Describe
    each live policy, confirm any forced deny is unchanged, and record the
    non-preview `deny(502)` with
-   the exact expression above. Verify it matches writes and legacy project
-   deletes and leaves ordinary GET/HEAD reads to the normal policy; while the
+   the exact expression for each policy above. Verify the primary rule
+   leaves ordinary GET/HEAD reads to the normal policy and the pre-DNS
+   rule leaves only the exact GET probes; while the
    priority-0 rule is present it still denies all methods, so a request
    cannot prove enforcement of priority 10 yet.
 3. **Remove only the forced edge deny, if active.** After recording step

@@ -68,6 +68,18 @@ staging_run_api() {
 
 
 class CutoverReaderProbeTest(unittest.TestCase):
+    def test_predns_verifier_negative_probes_block_the_freeze(self):
+        readme = (Path(__file__).resolve().parents[1] / "README.md").read_text()
+        preflight = readme.split("From an approved programmatic probe identity", 1)[1].split(
+            "Before the same freeze", 1
+        )[0]
+        signed_get = preflight.index("HTTP 503")
+        freeze_gate = preflight.index("Do not freeze writes if any negative probe fails.")
+        for probe in ("bodyless POST", "a HEAD", "a GET on an\nunlisted numeric fixture path"):
+            with self.subTest(probe=probe):
+                self.assertLess(signed_get, preflight.index(probe))
+                self.assertLess(preflight.index(probe), freeze_gate)
+
     def test_permanent_reader_denials_run_after_canary_closure_and_fence_removal(self):
         readme = (Path(__file__).resolve().parents[1] / "README.md").read_text()
         cutover = readme.split("#### First production Liquibase execution", 1)[1].split(
