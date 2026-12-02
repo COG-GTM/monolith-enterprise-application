@@ -486,7 +486,8 @@ class CloudRunPreflightTest(unittest.TestCase):
              "Cannot audit variables", [repo_call]),
         ]
         for name in ("APPROVED_LIQUIBASE_DIGEST", "CLOUD_RUN_CUTOVER_COMPLETE",
-                     "CLOUD_RUN_CUTOVER_DRAIN_VERIFIED", "CLOUD_RUN_RETURN_IAM_VERIFIED", "CLOUD_RUN_BOOTSTRAP_IMAGE"):
+                     "CLOUD_RUN_CUTOVER_DRAIN_VERIFIED", "CLOUD_RUN_RETURN_IAM_VERIFIED", "CLOUD_RUN_BOOTSTRAP_IMAGE",
+                     "PROGRAMMATIC_WRITER_CANARY_BACKEND", "PROGRAMMATIC_WRITER_CANARY_IAP_AUDIENCE"):
             first_page = {"total_count": 31, "variables": [{"name": f"UNRELATED_{i}"} for i in range(30)]}
             last_page = {"total_count": 31, "variables": [{"name": name.lower(), "value": "do-not-log"}]}
             pages = [first_page, last_page]
@@ -585,6 +586,8 @@ class CloudRunPreflightTest(unittest.TestCase):
         verifier = "APPROVED_RETURN_VERIFIER_DIGEST"
         app = "APPROVED_RETURN_APP_DIGEST"
         reviewed = "LIQUIBASE_REVIEWED_JOB_JSON"
+        programmatic_backend = "PROGRAMMATIC_WRITER_CANARY_BACKEND"
+        programmatic_audience = "PROGRAMMATIC_WRITER_CANARY_IAP_AUDIENCE"
         fake_password = "test-only-literal-value"
 
         def reviewed_job(password):
@@ -595,6 +598,8 @@ class CloudRunPreflightTest(unittest.TestCase):
         for first, returning, values, error in (
             (True, False, {digest: APP_DIGEST, drain: "maintenance-pin"}, ""),
             (False, False, {digest: APP_DIGEST, complete: "true"}, ""),
+            (False, False, {digest: APP_DIGEST, complete: "true", programmatic_backend: "snowman-programmatic-canary",
+                            programmatic_audience: "/projects/1/global/backendServices/5"}, ""),
             (False, True, {complete: "true", iam: "project/region/service", app: APP_DIGEST}, ""),
             (False, True, {complete: "true", iam: "project/region/service"}, app),
             (False, True, {complete: "true", iam: "project/region/service", app: APP_DIGEST, verifier: VERIFIER_DIGEST}, ""),
@@ -615,7 +620,9 @@ class CloudRunPreflightTest(unittest.TestCase):
                 output, calls = Path(temp) / "environment", Path(temp) / "calls"
                 result = subprocess.run(
                     ["bash", "-eo", "pipefail", "-c", mock + script],
-                    env={**os.environ, **dict.fromkeys((digest, complete, drain, iam, verifier), "stale-queued-value"),
+                    env={**os.environ, **dict.fromkeys(
+                        (digest, complete, drain, iam, verifier, programmatic_backend, programmatic_audience),
+                        "stale-queued-value"),
                          "TARGET": "production", "GH_TOKEN": "mock-token", "GITHUB_REPOSITORY": "test/snowman",
                          "GITHUB_ENV": str(output), "CALLS": str(calls), "ENV_VALUES": json.dumps(values),
                          "VERIFY_DC_RETURN_DIGEST": APP_DIGEST if verifier in values or error == verifier else "",
@@ -636,7 +643,8 @@ class CloudRunPreflightTest(unittest.TestCase):
                     self.assertEqual(environment,
                                      {name: values.get(name, "") for name in (digest, complete, drain, iam, verifier, app,
                                                                               "LIQUIBASE_GUARD_STAGING_VERIFIED",
-                                                                              "LIQUIBASE_REVIEWED_JOB_JSON")})
+                                                                              "LIQUIBASE_REVIEWED_JOB_JSON",
+                                                                              programmatic_backend, programmatic_audience)})
                     self.assertEqual(set(calls.read_text().splitlines()), set(values))
 
     def run_preflight(self, url, audience=None, backend_id="2",
@@ -648,7 +656,8 @@ class CloudRunPreflightTest(unittest.TestCase):
                       return_predns="absent", update=False, serving_instance=SQL_INSTANCE,
                       serving_digest=APP_DIGEST, serving_ready="True", bootstrap_image=BOOTSTRAP_IMAGE,
                       client_url="https://example.test/{clientId}", verify=False, registry_image_available=True,
-                      read_only_fence=API_READ_ONLY_FENCE, canary_audience="", canary_backend_present=True):
+                      read_only_fence=API_READ_ONLY_FENCE, canary_audience="", canary_backend_present=True,
+                      programmatic_backend="", programmatic_audience="", live_programmatic_id="5", programmatic_iap=True):
         script = self.workflow_script("Check Terraform-managed release settings")
         if audience is None:
             audience = "/projects/1/global/backendServices/2"
@@ -698,6 +707,8 @@ class CloudRunPreflightTest(unittest.TestCase):
                 "snowman-predns --format=json(id,iap.enabled)") printf '%s\\n' "$MOCK_PREDNS" ;;
                 "snowman-browser-canary --format=json(id,iap.enabled)")
                   [[ "$MOCK_CANARY_BACKEND_PRESENT" == true ]] && printf '%s\\n' '{"id":"4","iap":{"enabled":true}}' ;;
+                "snowman-programmatic-canary --format=json(id,iap.enabled)")
+                  [[ -n "$MOCK_PROGRAMMATIC_BACKEND" ]] && printf '%s\\n' "$MOCK_PROGRAMMATIC_BACKEND" ;;
                 "snowman-predns --format=json")
                   if [[ "$FIRST_CUTOVER" == true ]]; then
                     jq -ec '. + {name:"snowman-predns", securityPolicy:"projects/snowman-test/global/securityPolicies/snowman-predns"}' <<< "$MOCK_PREDNS"
@@ -758,6 +769,10 @@ class CloudRunPreflightTest(unittest.TestCase):
                 env={**os.environ, "GCP_PROJECT_ID": project, "GCP_REGION": "us-central1",
                      "BROWSER_WRITER_CANARY_IAP_AUDIENCE": canary_audience,
                      "MOCK_CANARY_BACKEND_PRESENT": str(canary_backend_present).lower(),
+                     "PROGRAMMATIC_WRITER_CANARY_BACKEND": programmatic_backend,
+                     "PROGRAMMATIC_WRITER_CANARY_IAP_AUDIENCE": programmatic_audience,
+                     "MOCK_PROGRAMMATIC_BACKEND": json.dumps({"id": live_programmatic_id, "iap": {
+                         "enabled": programmatic_iap}}) if live_programmatic_id else "",
                      "CLOUD_SQL_INSTANCE_NAME": SQL_INSTANCE, "GITHUB_OUTPUT": str(Path(temp) / "output"),
                      "GITHUB_EVENT_NAME": event, "TARGET": target, "PREPARE_DC_RETURN": str(prepare).lower(),
                      "FIRST_CUTOVER": str(first_cutover).lower(), "VERIFY_DC_RETURN_DIGEST": APP_DIGEST if verify else "",
@@ -951,6 +966,33 @@ class CloudRunPreflightTest(unittest.TestCase):
             with self.subTest(values=values, expected=expected):
                 result = self.run_preflight("ssl://host:61617", audience=values, canary_audience=expected)
                 self.assertEqual(result.returncode, int(not success), result.stderr)
+
+    def test_programmatic_canary_requires_its_distinct_live_iap_audience(self):
+        main, predns, browser, programmatic, wrong = [
+            f"/projects/1/global/backendServices/{backend}" for backend in range(2, 7)
+        ]
+        backend = "snowman-programmatic-canary"
+        for audiences, name, expected, live_id, iap, error in (
+            (main, "", "", "", False, ""),
+            (f"{main},{programmatic}", backend, programmatic, "5", True, ""),
+            (f"{main},{predns},{browser},{programmatic}", backend, programmatic, "5", True, ""),
+            (main, backend, programmatic, "5", True, "IAP_AUDIENCE is missing"),
+            (f"{main},{wrong}", backend, wrong, "5", True, "Require the live IAP-enabled"),
+            (f"{main},{programmatic}", backend, programmatic, "5", False, "Require the live IAP-enabled"),
+            (f"{main},{programmatic}", backend, programmatic, "", True, "Require the live IAP-enabled"),
+            (f"{main},{programmatic}", "", programmatic, "5", True, "Set PROGRAMMATIC_WRITER_CANARY_BACKEND"),
+            (main, backend, "", "5", True, "Set PROGRAMMATIC_WRITER_CANARY_BACKEND"),
+            (f"{main},{predns}", "snowman-predns", predns, "3", True, "Set PROGRAMMATIC_WRITER_CANARY_BACKEND"),
+            (f"{main},{browser}", backend, browser, "4", True, "Set PROGRAMMATIC_WRITER_CANARY_BACKEND"),
+            (f"{main},{programmatic}", "", "", "", False, "IAP_AUDIENCE must match"),
+        ):
+            with self.subTest(audiences=audiences, name=name, expected=expected, live_id=live_id, iap=iap):
+                result = self.run_preflight("ssl://host:61617", audience=audiences, programmatic_backend=name,
+                                            programmatic_audience=expected, live_programmatic_id=live_id,
+                                            programmatic_iap=iap,
+                                            canary_audience=browser if browser in audiences.split(",") else "")
+                self.assertEqual(result.returncode, int(bool(error)), result.stderr)
+                self.assertIn(error, result.stderr)
 
     def test_retired_canary_requires_unsetting_github_audience(self):
         for configured in (True, False):

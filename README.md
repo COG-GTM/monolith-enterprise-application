@@ -769,6 +769,15 @@ at the freeze. Pre-DNS never takes writes. If the inventory includes
 programmatic writers, stop before the freeze until a separate fail-closed
 production write-canary path has been approved and rehearsed. Do not use
 pre-DNS, the private tag, or lift the primary deny as a substitute.
+Require the dedicated live IAP backend's exact assertion audience in the
+serving revision's `IAP_AUDIENCE`. Verify it against that backend and
+require an authenticated canary read before the freeze; recheck the
+serving writable revision against the live backend before any approved
+canary writes. Follow the [release runbook](docs/migration/cloud-run-releases.md)
+for the protected `PROGRAMMATIC_WRITER_CANARY_BACKEND` and
+`PROGRAMMATIC_WRITER_CANARY_IAP_AUDIENCE` values from #86's Terraform
+output once available. This check does not authorize programmatic
+production writes or allow reuse of the browser canary audience.
 Run browser writer canaries on the final hostname
 after DNS, under a verified principal-scoped write fence with routine
 writes paused. Restore the full block if any check fails. Run browser writer

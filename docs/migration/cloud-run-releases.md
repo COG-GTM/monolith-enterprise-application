@@ -27,6 +27,7 @@ projects and deployer identities so staging cannot release to production.
 | `GCP_DEPLOY_SERVICE_ACCOUNT` | Ticket 0 deployer service account email, the same email passed to #86's `ci_deploy_service_account_email` input. Do not use the runtime account. |
 | `GCP_LIQUIBASE_PUBLISHER_WIF_PROVIDER`, `GCP_LIQUIBASE_PUBLISHER_SERVICE_ACCOUNT` | Independent WIF provider and existing service account for the Liquibase execution reader, matching Terraform's `ci_liquibase_publisher_service_account_email`. Used only on resume. Do not use the deployer, executor, or runtime account. |
 | `BROWSER_WRITER_CANARY_IAP_AUDIENCE` | Optional exact numeric audience from Terraform's `browser_writer_canary_endpoint`. Set when the audience is installed on the service. CI checks the live IAP backend; Terraform alone configures the revision. See [isolated browser canary backend retirement](#retire-the-isolated-browser-canary-backend). |
+| `PROGRAMMATIC_WRITER_CANARY_BACKEND`, `PROGRAMMATIC_WRITER_CANARY_IAP_AUDIENCE` | Optional pair, reserved for the protected target environment. Leave both unset until #86 exposes an approved dedicated backend and its exact `/projects/PROJECT_NUMBER/global/backendServices/BACKEND_SERVICE_ID` assertion audience. CI checks the Terraform-managed service template and the named live IAP-enabled backend using a reader grant scoped to that backend. These values do not authorize writer canaries. |
 | `ARTIFACT_REGISTRY_REPOSITORY` | [#86](https://github.com/COG-GTM/monolith-enterprise-application/pull/86) output `artifact_registry_repository`: `REGION-docker.pkg.dev/PROJECT/snowman`. |
 | `CLOUD_RUN_SERVICE` | Output `cloud_run_service` (`snowman`). |
 | `LIQUIBASE_JOB` | #86's `liquibase_job` output (`snowman-liquibase` after enabling the job; `null` while disabled). |
@@ -601,6 +602,17 @@ or the corresponding project number. Do not proceed unless resume succeeds.
    programmatic writers before the freeze until a separate fail-closed
    production write-canary path is approved and rehearsed. Do not use
    pre-DNS, the private tag, or lift the primary deny as a substitute.
+   Once the separate path is approved, take the backend name and assertion
+   audience from #86's Terraform output. Configure the audience in the
+   service via Terraform and set both protected environment variables above.
+   Require `compute.backendServices.get` for the deploy identity on that
+   backend only; do not widen the reader grant. Before the freeze, compare
+   the serving revision's `IAP_AUDIENCE` with the numeric ID of the live,
+   IAP-enabled backend and require an authenticated canary read. Recheck
+   the audience on the serving writable revision against the live backend
+   before any approved canary writes. The browser canary audience cannot
+   substitute for this check; matching audiences alone do not lift the
+   programmatic write-canary block.
    Browser writers canary on the final
    hostname after DNS under a verified principal-scoped write fence while
    routine writes are paused. If a browser canary fails, restore the full block.

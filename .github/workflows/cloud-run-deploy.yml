@@ -92,6 +92,8 @@ jobs:
             CLOUD_RUN_CUTOVER_DRAIN_VERIFIED
             CLOUD_RUN_RETURN_IAM_VERIFIED
             CLOUD_RUN_BOOTSTRAP_IMAGE
+            PROGRAMMATIC_WRITER_CANARY_IAP_AUDIENCE
+            PROGRAMMATIC_WRITER_CANARY_BACKEND
           )
           protected_json=$(printf '%s\n' "${protected[@]}" | jq -R . | jq -s .)
           variable_names() {
@@ -585,6 +587,25 @@ jobs:
             [[ "$canary_audience" == "/projects/$project_number/global/backendServices/$canary_id" ]] ||
               { echo "::error::Require the live IAP-enabled browser canary backend, its backend-scoped reader grant, and its exact audience. If the backend was retired, verify its audience is absent from the service and unset BROWSER_WRITER_CANARY_IAP_AUDIENCE in this GitHub environment." >&2; exit 1; }
           fi
+          programmatic_audience=${PROGRAMMATIC_WRITER_CANARY_IAP_AUDIENCE:-}
+          programmatic_backend=${PROGRAMMATIC_WRITER_CANARY_BACKEND:-}
+          if [[ -n "$programmatic_audience" || -n "$programmatic_backend" ]]; then
+            if [[ ! "$programmatic_backend" =~ ^[a-z]([a-z0-9-]{0,61}[a-z0-9])?$ ||
+                  "$programmatic_backend" == snowman || "$programmatic_backend" == snowman-predns ||
+                  "$programmatic_backend" == snowman-browser-canary ||
+                  ! "$programmatic_audience" =~ ^/projects/$project_number/global/backendServices/[1-9][0-9]*$ ||
+                  "$programmatic_audience" == "$audience" || "$programmatic_audience" == "$canary_audience" ]]; then
+              echo "::error::Set PROGRAMMATIC_WRITER_CANARY_BACKEND and PROGRAMMATIC_WRITER_CANARY_IAP_AUDIENCE to the distinct Terraform-verified programmatic writer backend and audience." >&2
+              exit 1
+            fi
+            jq -e --arg expected "$programmatic_audience" 'index($expected) != null' <<< "$audiences" > /dev/null ||
+              { echo "::error::IAP_AUDIENCE is missing PROGRAMMATIC_WRITER_CANARY_IAP_AUDIENCE." >&2; exit 1; }
+            programmatic_backend_json=$(gcloud compute backend-services describe "$programmatic_backend" --global \
+              --project "$GCP_PROJECT_ID" --format='json(id,iap.enabled)') &&
+            programmatic_id=$(jq -er 'select(.iap.enabled == true) | .id | strings | select(test("^[1-9][0-9]*$"))' <<< "$programmatic_backend_json") &&
+            [[ "$programmatic_audience" == "/projects/$project_number/global/backendServices/$programmatic_id" ]] ||
+              { echo "::error::Require the live IAP-enabled programmatic writer canary backend, its backend-scoped reader grant, and its exact audience." >&2; exit 1; }
+          fi
           predns_audience=
           predns_backend=
           backends=(snowman)
@@ -600,7 +621,8 @@ jobs:
                 { echo "::error::Unexpected snowman-predns backend response." >&2; exit 1; }
             fi
           elif [[ "$FIRST_CUTOVER" == true ]] ||
-            jq -e --arg canary "$canary_audience" 'map(select(. != $canary)) | length > 1' <<< "$audiences" > /dev/null; then
+            jq -e --arg canary "$canary_audience" --arg programmatic "$programmatic_audience" \
+              'map(select(. != $canary and . != $programmatic)) | length > 1' <<< "$audiences" > /dev/null; then
             predns_backend=$(gcloud compute backend-services describe snowman-predns --global \
               --project "$GCP_PROJECT_ID" --format='json(id,iap.enabled)') ||
               { echo "::error::Cannot read snowman-predns; apply its snowmanCiBackendReader binding." >&2; exit 1; }
@@ -614,8 +636,9 @@ jobs:
             predns_audience="/projects/$project_number/global/backendServices/$predns_id"
             backends+=(snowman-predns)
           fi
-          jq --exit-status --arg audience "$audience" --arg predns "$predns_audience" --arg canary "$canary_audience" '
-            . == ([$audience, $predns, $canary] | map(select(length > 0)) | sort)
+          jq --exit-status --arg audience "$audience" --arg predns "$predns_audience" --arg canary "$canary_audience" \
+            --arg programmatic "$programmatic_audience" '
+            . == ([$audience, $predns, $canary, $programmatic] | map(select(length > 0)) | sort)
           ' <<< "$audiences" > /dev/null ||
             { echo "::error::IAP_AUDIENCE must match the current Snowman IAP project number and backend ID for each configured backend." >&2; exit 1; }
           if [[ "$FIRST_CUTOVER" == true || "$PREPARE_DC_RETURN" == true || "${UPDATE_DC_RETURN:-}" == true ]]; then
