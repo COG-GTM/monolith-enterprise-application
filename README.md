@@ -113,6 +113,18 @@ java -jar target/Snowman.jar
 
 This whole process is achieved by the [Maven Shade Plugin](https://maven.apache.org/plugins/maven-shade-plugin/)
 
+Copyleft dependencies are kept out of the uber jar so it can be distributed without their source/relinking obligations
+attaching to Snowman itself:
+
+| Dependency | License | Location after `mvn package` |
+|---|---|---|
+| `hibernate-core`, `hibernate-commons-annotations` | LGPL-2.1 | `target/lib/` (unmodified, replaceable jars) |
+| `mysql-connector-java` / `mysql-connector-j` | GPL-2.0 with Universal FOSS Exception | `target/drivers/` (runtime-provided, do not redistribute) |
+
+`Snowman.jar` loads them through its manifest `Class-Path`, so keep `lib/` and `drivers/` next to the jar. When
+distributing, ship `Snowman.jar` and `lib/`; the operator supplies MySQL Connector/J in `drivers/`.
+Generate a full license report with `mvn org.codehaus.mojo:license-maven-plugin:aggregate-third-party-report`.
+
 ### <a name="embedded-jetty"></a>Embedded Jetty
 
 Rather than deploying the application in either a full blown JavaEE application server (JBoss/Wildfly, Websphere, Weblogic, Geronimo etc)

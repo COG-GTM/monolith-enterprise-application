@@ -28,8 +28,6 @@
         <mysql.version>8.0.16</mysql.version>
         <slf4j.api.version>1.7.25</slf4j.api.version>
         <hibernate.core.version>5.4.24.Final</hibernate.core.version>
-        <hibernate.entitymanager.version>4.3.10.Final</hibernate.entitymanager.version>
-        <hibernate.c3po.version>4.3.10.Final</hibernate.c3po.version>
         <joda.time.version>2.9.9</joda.time.version>
         <ehcache.version>2.9.1</ehcache.version>
         <activemq-spring.version>5.10.0</activemq-spring.version>
@@ -178,6 +176,7 @@
             <groupId>mysql</groupId>
             <artifactId>mysql-connector-java</artifactId>
             <version>${mysql.version}</version>
+            <scope>runtime</scope>
         </dependency>
 
         <dependency>
@@ -190,18 +189,6 @@
             <groupId>org.hibernate</groupId>
             <artifactId>hibernate-core</artifactId>
             <version>${hibernate.core.version}</version>
-        </dependency>
-
-        <dependency>
-            <groupId>org.hibernate</groupId>
-            <artifactId>hibernate-entitymanager</artifactId>
-            <version>${hibernate.entitymanager.version}</version>
-        </dependency>
-
-        <dependency>
-            <groupId>org.hibernate</groupId>
-            <artifactId>hibernate-c3p0</artifactId>
-            <version>${hibernate.c3po.version}</version>
         </dependency>
 
         <dependency>
@@ -239,6 +226,17 @@
             <groupId>org.quartz-scheduler</groupId>
             <artifactId>quartz</artifactId>
             <version>${quartz.version}</version>
+            <exclusions>
+                <!-- LGPL-2.1/EPL-1.0; only needed by the JDBC job store, Snowman uses the RAM job store -->
+                <exclusion>
+                    <groupId>com.mchange</groupId>
+                    <artifactId>c3p0</artifactId>
+                </exclusion>
+                <exclusion>
+                    <groupId>com.mchange</groupId>
+                    <artifactId>mchange-commons-java</artifactId>
+                </exclusion>
+            </exclusions>
         </dependency>
 
         <!-- this is also required for Spring - Quartz -->
@@ -276,12 +274,63 @@
                 </executions>
             </plugin>
 
+            <!--
+                Copyleft jars are not shaded into Snowman.jar. LGPL jars are copied unmodified to target/lib
+                (ship them next to Snowman.jar so they can be replaced/relinked). The GPL MySQL driver is copied
+                to target/drivers for local runs only; it is provided by the runtime environment, not distributed.
+                Keep this list in sync with the shade artifactSet excludes and the manifest Class-Path below.
+            -->
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-dependency-plugin</artifactId>
+                <version>3.6.1</version>
+                <executions>
+                    <execution>
+                        <id>copy-lgpl-libs</id>
+                        <phase>package</phase>
+                        <goals>
+                            <goal>copy-dependencies</goal>
+                        </goals>
+                        <configuration>
+                            <includeScope>runtime</includeScope>
+                            <includeArtifactIds>hibernate-core,hibernate-commons-annotations</includeArtifactIds>
+                            <outputDirectory>${project.build.directory}/lib</outputDirectory>
+                            <stripVersion>true</stripVersion>
+                        </configuration>
+                    </execution>
+                    <execution>
+                        <id>copy-jdbc-driver</id>
+                        <phase>package</phase>
+                        <goals>
+                            <goal>copy-dependencies</goal>
+                        </goals>
+                        <configuration>
+                            <includeScope>runtime</includeScope>
+                            <includeArtifactIds>mysql-connector-java,mysql-connector-j</includeArtifactIds>
+                            <outputDirectory>${project.build.directory}/drivers</outputDirectory>
+                            <stripVersion>true</stripVersion>
+                        </configuration>
+                    </execution>
+                </executions>
+            </plugin>
+
             <plugin>
                 <groupId>org.apache.maven.plugins</groupId>
                 <artifactId>maven-shade-plugin</artifactId>
                 <version>3.1.0</version>
                 <configuration>
                     <createDependencyReducedPom>true</createDependencyReducedPom>
+                    <artifactSet>
+                        <excludes>
+                            <!-- GPL-2.0 with Universal FOSS Exception -->
+                            <exclude>mysql:mysql-connector-java</exclude>
+                            <exclude>com.mysql:mysql-connector-j</exclude>
+                            <!-- LGPL-2.1 -->
+                            <exclude>org.hibernate:hibernate-core</exclude>
+                            <exclude>org.hibernate.common:hibernate-commons-annotations</exclude>
+                            <exclude>com.mchange:*</exclude>
+                        </excludes>
+                    </artifactSet>
                     <filters>
                         <filter>
                             <artifact>*:*</artifact>
@@ -307,6 +356,9 @@
                                 <transformer implementation="org.apache.maven.plugins.shade.resource.ServicesResourceTransformer"/>
                                 <transformer implementation="org.apache.maven.plugins.shade.resource.ManifestResourceTransformer">
                                     <mainClass>com.mycompany.entapp.snowman.EnterpriseApplication</mainClass>
+                                    <manifestEntries>
+                                        <Class-Path>lib/hibernate-core.jar lib/hibernate-commons-annotations.jar drivers/mysql-connector-java.jar drivers/mysql-connector-j.jar</Class-Path>
+                                    </manifestEntries>
                                 </transformer>
                                 <transformer implementation="org.apache.maven.plugins.shade.resource.AppendingTransformer">
                                     <resource>META-INF/spring.handlers</resource>
