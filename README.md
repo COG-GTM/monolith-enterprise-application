@@ -172,7 +172,7 @@ To support horizontal scalability you run multiple instances of the same applica
 You can do this manually like:
 
 ```java
-java -jar -Dport=[port number] -Dhttps.port=[https port number] target/Snowman.jar
+java -Dport=[port number] -Dhttps.port=[https port number] -jar target/Snowman.jar
 ```
 
 where both port numbers are unused ports (`https.port` only matters when HTTPS is enabled)
