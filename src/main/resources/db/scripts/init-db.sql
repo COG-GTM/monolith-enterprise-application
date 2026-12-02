@@ -10,7 +10,13 @@
 
 CREATE DATABASE IF NOT EXISTS snowman;
 
-SET @create_user = CONCAT('CREATE USER ', QUOTE(@snowman_db_username), '@''localhost'' IDENTIFIED BY ', QUOTE(@snowman_db_password), ' REQUIRE SSL');
+-- An existing account (e.g. from an earlier setup) gets the new password and REQUIRE SSL too.
+SET @create_user = CONCAT('CREATE USER IF NOT EXISTS ', QUOTE(@snowman_db_username), '@''localhost''');
+PREPARE stmt FROM @create_user;
+EXECUTE stmt;
+DEALLOCATE PREPARE stmt;
+
+SET @create_user = CONCAT('ALTER USER ', QUOTE(@snowman_db_username), '@''localhost'' IDENTIFIED BY ', QUOTE(@snowman_db_password), ' REQUIRE SSL');
 PREPARE stmt FROM @create_user;
 EXECUTE stmt;
 DEALLOCATE PREPARE stmt;
