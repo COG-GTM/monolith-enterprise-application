@@ -122,7 +122,8 @@ On the broker:
   queues and the topic (e.g. `<destinations>` in `activemq.xml`), or also grant admin on them so the first send can create them.
 
 Before cutting over, move the Payroll, Invoice and notification consumers to the `ssl://` connector with their own
-credentials, and grant each of them read on the destination it consumes.
+credentials, and grant each of them read on the destination it consumes plus read/write/admin on
+`ActiveMQ.Advisory.TempQueue,ActiveMQ.Advisory.TempTopic`.
 
 ### <a name="caching"></a>Caching
 
