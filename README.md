@@ -122,6 +122,19 @@ or a Web/JSP Container (Tomcat, Jetty, UnderTow), we embed a HTTP listener into 
 All dependencies are bundled/packaged together in an Uber jar file so it works. This means it is therefore
 wasn't necessary required to be provided with specific JavaEE dependencies from the JavaEE platform.
 
+#### HTTPS
+
+Jetty serves HTTPS only (TLS 1.2+, HSTS) when a PKCS12 keystore is configured:
+
+```bash
+export SNOWMAN_SSL_KEYSTORE_PASSWORD=...   # never pass the password on the command line
+java -Dssl.keystore=/path/to/snowman.p12 -jar target/Snowman.jar   # listens on 8443 (override with -Dport)
+```
+
+The keystore path can also be set with `SNOWMAN_SSL_KEYSTORE`, and the type with `-Dssl.keystore.type` (default `PKCS12`).
+
+Without a keystore, Jetty serves plain HTTP on `127.0.0.1:8090` only, for use behind a TLS-terminating proxy on the same host.
+
 ### <a name="database-migration"></a>Database Migration
 
 Database updates are implemented using patches via changesets with a database migration tool in [liquibase](http://www.liquibase.org/)
