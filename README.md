@@ -44,7 +44,7 @@ backend web service.
 
 - Java JDK 7
 - Maven
-- MySQL
+- MySQL 8.0 or later (MySQL Connector/J 9.x does not support MySQL 5.6/5.7)
  
  
 1. Start up MySQL Server 
