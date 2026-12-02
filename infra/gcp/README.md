@@ -3355,10 +3355,13 @@ backend and stop if anyone other than the canary principal has access.
    `dc_failback.write_canary_verified = true`. Apply only after confirming it
    removes the priority-10 DC API rule without changing routes or Cloud Run
    fences. Verify the live policy and signed reads before resuming writers.
-   Confirm the permanent priority-20 reader rule is still enforced on the
-   DC API and that migrated readers have no unscoped grant there. Rehearse
-   the signed employee DELETE denial on the routed staging DC API after
-   removing its temporary fence; require an intact disposable fixture.
+   If `primary_reader_iap_members` is nonempty, confirm the permanent
+   priority-20 reader rule is still enforced on the DC API and that
+   migrated readers have no unscoped grant there. With an empty map, expect
+   no priority-20 reader rule. If migrating employee readers, rehearse the
+   signed employee DELETE denial on the routed staging DC API after
+   removing its temporary fence, using a reader scoped to an exact
+   `/employee/{id}` disposable fixture; require that fixture to remain intact.
 
 8. **Only after health and API traffic are on DC and the post-switch checks
    pass**, restore Cloud SQL connector enforcement in the separate
