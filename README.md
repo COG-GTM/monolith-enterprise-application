@@ -100,6 +100,13 @@ python3 scripts/dc/smoke.py
 docker compose down
 ```
 
+The capacity smoke holds four enrichments under one IAP subject to test
+the global limit. Compose explicitly sets both
+`CLIENT_SYSTEM_MAX_PROJECT_SLOTS_PER_CALLER` and
+`CLIENT_MAX_LOOKUP_SLOTS_PER_CALLER` to `0`; the smoke requires those
+values in the running app. This is a disposable test setting, not a
+recommendation to disable per-subject caps in staging or production.
+
 The one-shot Liquibase service applies the repository changelog after MySQL is
 ready; Snowman starts only after that service exits successfully and ActiveMQ
 and the stub are ready. The one-shot certs service generates a local CA for
@@ -999,8 +1006,13 @@ until reverse replication is verified. Pin a safe revision, remove traffic
 and tags from unsafe revisions, and delete them. A revision's minimum
 instances cannot be changed in place. Before promoting, confirm the deleted
 revisions are absent from the live revision list and no instances remain.
+Verify that the named, Ready maintenance pin runs the exact staging-verified
+image and that the live health response names that revision. Correlate it
+with the Cloud Run request log. Require 200/UP if the destination app IAM
+user is registered; otherwise expect 503/DOWN.
 Record the exact pinned maintenance revision in the protected production
-variable `CLOUD_RUN_CUTOVER_DRAIN_VERIFIED` only after both checks pass.
+variable `CLOUD_RUN_CUTOVER_DRAIN_VERIFIED` only after the checks pass.
+Clear the attestation if the inventory can no longer be verified.
 CI checks that this attestation matches the live pin; the custom CI role
 cannot list or delete revisions.
 <a id="compare-the-promoted-changeset-manifest"></a>
@@ -1024,11 +1036,15 @@ promoted=$(mysql --login-path=snowman-promoted --database="$PROMOTED_SCHEMA" --b
 printf '%s\n' "$promoted" | diff -u "$DC_CHANGESET_MANIFEST" -
 ```
 
-Record the exact validated image digest as `APPROVED_LIQUIBASE_DIGEST` in
-the protected production environment;
-follow the [release runbook](docs/migration/cloud-run-releases.md#first-rollout-and-ongoing-releases)
-for the pending-changeset checks and the required post-promotion
-Liquibase `update` that validates Quartz while writes remain frozen.
+Set protected production's `CLOUD_SQL_INSTANCE_NAME` to the promoted
+instance and `APPROVED_LIQUIBASE_DIGEST` to the Liquibase digest from the
+successful same-commit staging resume. Use Terraform's `predns_hostname`
+as production `HEALTH_HOST` until verifying primary DNS points to the
+production load balancer, then switch it to Terraform's `domain`.
+Follow the [release runbook](docs/migration/cloud-run-releases.md#first-rollout-and-ongoing-releases)
+for the pre-freeze production dispatch, guard settings, pending-changeset
+checks, and the named operator's required post-promotion Liquibase
+`update` that validates Quartz while writes remain frozen.
 Establish and verify DC reverse replication before switching DNS or allowing
 Cloud Run writes, following the
 [#86 Terraform runbook](https://github.com/COG-GTM/monolith-enterprise-application/blob/11e97b37e2dda46c97a483f08b34ea202311ae29/infra/gcp/README.md#before-cutover-to-the-promoted-cloud-sql-instance),

@@ -497,6 +497,17 @@ public class ClientServiceImplUTest {
     }
 
     @Test
+    public void canExplicitlyDisablePerSubjectCapsForTheGlobalCapacitySmoke() throws Exception {
+        try (var context = clientServiceContext(null)) {
+            context.getEnvironment().getPropertySources().addFirst(new MapPropertySource("capacity-smoke",
+                Map.of("CLIENT_SYSTEM_MAX_PROJECT_SLOTS_PER_CALLER", "0", "CLIENT_MAX_LOOKUP_SLOTS_PER_CALLER", "0")));
+            context.refresh();
+            classUnderTest = context.getBean(ClientServiceImpl.class);
+            assertProjectEnrichmentLimit(4);
+        }
+    }
+
+    @Test
     public void honorsConfiguredProjectEnrichmentLimit() throws Exception {
         try (var context = clientServiceContext(null)) {
             context.getEnvironment().getPropertySources().addFirst(new MapPropertySource("enrichment-limit",
