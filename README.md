@@ -218,8 +218,12 @@ environment variables with these local development defaults:
 | `JDBC_USERNAME`, `JDBC_PASSWORD` | Required; password may be unset or empty for Cloud SQL IAM socket-factory URLs |
 | `JDBC_MAXIMUM_POOL_SIZE`, `JDBC_CONNECTION_TIMEOUT_MS` | `10`, `3000` |
 | `HIBERNATE_DIALECT`, `HIBERNATE_HBM2DDL_AUTO` | `org.hibernate.dialect.MySQLDialect`, `validate` |
+| `MESSAGING_PROVIDER` | `activemq`; set `pubsub` to publish through Google Cloud Pub/Sub instead, or `both` to publish to ActiveMQ and Pub/Sub during the rollback window |
 | `JMS_BROKER_URL`, `JMS_USERNAME`, `JMS_PASSWORD` | `tcp://localhost:61616` for local development, unset username/password |
 | `JMS_INVOICE_QUEUE`, `JMS_PAYROLL_QUEUE`, `JMS_NOTIFICATION_TOPIC` | `invoice-system-queue`, `payroll-system-queue`, `notification-topic` |
+| `PUBSUB_PROJECT_ID` | `GOOGLE_CLOUD_PROJECT`; required when `MESSAGING_PROVIDER` is `pubsub` or `both` |
+| `PUBSUB_PAYROLL_TOPIC`, `PUBSUB_INVOICE_TOPIC`, `PUBSUB_NOTIFICATION_TOPIC` | `payroll-system`, `invoice-system`, `notification` |
+| `PUBSUB_EMULATOR_HOST`, `PUBSUB_PUBLISH_TIMEOUT_MS` | Unset (use Application Default Credentials), `5000` |
 | `CLIENT_SYSTEM_PROJECTS_URL` | `http://localhost:8080/client-system/client/{clientId}/projects`; keep the `{clientId}` placeholder |
 | `CLIENT_SYSTEM_CONNECT_TIMEOUT_MS`, `CLIENT_SYSTEM_READ_TIMEOUT_MS` | `2000`, `3000` |
 | `CLIENT_SYSTEM_MAX_CONCURRENT_ENRICHMENTS` | `4`; maximum concurrent upstream project enrichments per instance |
@@ -364,6 +368,180 @@ On Java 17, test the packaged JAR with
 Use a Classic 5.19.11 distribution for the mixed-version run.
 The smoke reads both messages with Snowman's client and DTOs; it verifies
 broker compatibility, not compatibility with the deployed consumers.
+
+With `MESSAGING_PROVIDER=pubsub`, the same messaging ports publish JSON payloads
+to existing Pub/Sub topics (the app does not create them) and wait for each
+publish to be acknowledged. Every message has a `contentType=application/json`
+attribute. Payroll messages also carry `correlationId=EmployeeId-<id>` and
+`pristine=true`, invoice messages carry `correlationId=ClientID-<id>`, and
+notifications carry `payloadType`. No JMS beans are created in this mode.
+
+With `MESSAGING_PROVIDER=both`, each port publishes to ActiveMQ first, exactly as
+in `activemq` mode, then sends the same message to Pub/Sub. Use this mode during the
+rollback window, while payroll, invoice and notification consumers stay subscribed
+on JMS. If ActiveMQ fails, the error propagates and nothing is sent to Pub/Sub. If
+Pub/Sub fails or does not confirm in time after ActiveMQ accepted the message, the
+app logs an error and the call still succeeds, so a Pub/Sub failure never makes the
+caller retry and resend the JMS message. A caller that gives up during the Pub/Sub wait
+(up to `PUBSUB_PUBLISH_TIMEOUT_MS`) and retries still sends it to ActiveMQ again. A timed-out publish may still reach Pub/Sub later, and a subscription check
+cannot rule that out, so any replay can deliver it twice. `correlationId` names the
+employee or client, not the message, so it cannot de-duplicate: Pub/Sub consumers
+must tolerate receiving the same update twice.
+Every Pub/Sub copy that is not confirmed after ActiveMQ accepted the message is logged
+once at ERROR on the dedicated logger
+`com.mycompany.entapp.snowman.messaging.DualPublishUnconfirmed`, with `port`
+(`payroll`, `invoice` or `notification`) and `correlationId` key-value pairs and a
+message containing "delivered to ActiveMQ but not confirmed by Pub/Sub". This
+covers exceptions and errors thrown by the Pub/Sub path. Only a `VirtualMachineError`
+such as `OutOfMemoryError` still propagates, and it is logged first. On Cloud Run, count these for the rehearsal's
+zero-failure gate with a log-based metric on
+`jsonPayload.loggerName="com.mycompany.entapp.snowman.messaging.DualPublishUnconfirmed" AND severity=ERROR`.
+Every confirmed copy is logged once at INFO on
+`com.mycompany.entapp.snowman.messaging.DualPublishConfirmed`, with the same key-value pairs and a
+message containing "delivered to ActiveMQ and confirmed by Pub/Sub". Both loggers keep their levels
+even when `LOG_LEVEL` lowers or turns off the root logger.
+No production code path calls the payroll, invoice or notification ports, so a deployed
+revision never dual-publishes; during the rehearsal these failures are logged by the JVM that
+runs `MessagingHarnessITest`, which uses the same `logback.xml` and JSON encoder. The harness sends
+only payroll and invoice fixtures, so the gate covers those two ports; it does not publish to the
+notification topic, whose third-party subscribers have no test-message agreement, and a zero count
+says nothing about the notification topic. Run the harness
+where its stdout is ingested into the rehearsal project's Cloud Logging (for example a Cloud Run
+job with `--max-retries=0`, so a failed run is never retried and resent, or a VM with the Ops
+Agent parsing JSON), and point the metric at those logs. Zero counts as a
+pass only after a positive control in that same setup: one harness run with `MESSAGING_PROVIDER=both`
+and a `PUBSUB_INVOICE_TOPIC` that does not exist must raise the metric by exactly one before the
+rehearsal starts. Zero unconfirmed copies alone does not pass, since a run with
+`MESSAGING_PROVIDER` unset or `activemq` never attempts Pub/Sub and a missing
+`HARNESS_JMS_BROKER_URL` skips the harness: the rehearsal passes only when every payroll and
+invoice message the harness printed has exactly one matching `DualPublishConfirmed` entry
+(same `port` and `correlationId`) and the `DualPublishUnconfirmed` count is zero.
+Count both within the rehearsal's window only, from the start of its first harness run to the end of
+its last, and give the positive control its own disposable IDs so its entries can't be mistaken for
+rehearsal ones. A rehearsal run counts only if it printed `Pub/Sub target: Google Cloud project
+<rehearsal project>, payroll topic <topic>, invoice topic <topic>`, each topic being the one its
+consumers subscribe to (a swapped pair still logs confirmations), and both fixtures; a run against the emulator, a JMS-only run, or a run that
+printed no fixture (for example a skipped harness) does not count.
+
+**Pre-switch publisher gate.** Snowman is not the only publisher to the payroll and invoice
+queues, and a consumer moved to Pub/Sub never sees a message that another publisher still sends
+only over JMS. Before any payroll or invoice consumer switches to Pub/Sub, inventory every
+external publisher to the payroll and invoice queues those consumers actually read (the deployed
+`JMS_PAYROLL_QUEUE` and `JMS_INVOICE_QUEUE`, `payroll-system-queue` and `invoice-system-queue`
+by default) (from the producer connections on every broker serving those queues, the DC broker
+and any GCE rehost alike, and from the queue owners, not only Snowman's configuration). Each must be
+confirmed, with its owner, as publishing the same message to the matching Pub/Sub topic or
+covered by a JMS-to-Pub/Sub bridge, and must show a confirmed delivery on the topic. A bridge
+must read its own copy of each send (for example an ActiveMQ composite queue that forwards every
+send to both the live queue and a bridge queue), never the live queue itself while any JMS consumer
+still reads it: consumers of one queue compete, so each message the bridge takes is one the live
+consumer never gets, and it waits in Pub/Sub until that consumer switches. For each
+bridged publisher, the production consumer of that queue must also decode a message that came
+through the bridge and match its full body to what the publisher sent over JMS, and the bridged
+message must carry the publisher's `JMSCorrelationID` as the `correlationId` attribute and each JMS
+property it set (such as payroll's `pristine`) as an attribute of the same name. A publisher
+that is missing from the inventory or not yet confirmed blocks every consumer switch on that
+queue; checking publishers after consumers switch does not count. Each deployed payroll and invoice
+consumer must also, before it switches, pull the rehearsal harness message from its own Pub/Sub
+subscription (one per consumer application: instances that share a JMS queue to divide its work
+share one subscription, since every subscription receives every publish; created before the harness run and before any bridge or direct publisher first publishes to the topic; a
+subscription created afterward never receives those messages, and seeking cannot recover them), decode the JSON body and match every field of the printed fixture (nested projects
+and dates included) plus the `correlationId` attribute, and `pristine=true` for payroll; a
+confirmed publish or Snowman's own decoding in tests does not count. The last JMS consumer of a
+queue switches only once both of these hold: (1) every JMS send to that queue (Snowman's own `both`
+dual-publish included, which stops when Snowman runs `MESSAGING_PROVIDER=pubsub`) is stopped or
+bridged to the topic, and (2) checked only after that last consumer has stopped reading JMS and
+no bridged send still copies to the live queue, the queue is empty on every broker serving it or
+its remaining messages are bridged to the topic. An empty-queue check made while the consumer still
+reads does not count: a send arriving after it could stay unread on the queue while the seek
+acknowledges its bridged copy. Stop copying bridged sends to the live queue only after that
+consumer has stopped reading JMS, never before: a send that reached only the bridge queue while the
+consumer still read JMS was never read there, and the seek to the JMS stop would acknowledge its
+Pub/Sub copy unread. No broker serving these queues retires until every JMS send to them has
+stopped (a bridged publisher still fills its bridge queue) and, checked after that, the live queue
+and every bridge copy queue are empty on it, along with every dead-letter queue (`ActiveMQ.DLQ` or
+a per-queue DLQ) holding messages from these queues, each emptied by its queue owner handling it or
+republishing it to the topic after the consumer's JMS stop; a message left in a copy or dead-letter
+queue has no other route to the topic.
+Bridging the backlog means publishing each message left on the live queue to the topic after
+the consumer's JMS stop, even if the bridge already published a copy of it earlier: the seek
+acknowledges that earlier copy, so a backlog message counts as bridged only through a publish after
+the seek time. Bridging the backlog does not replace (1); a message left on the
+queue with no Pub/Sub copy is never read. While publishers send to both, each consumer's
+subscription also collects Pub/Sub copies of messages the consumer already processed over JMS, so
+when a consumer switches it first seeks its subscription to the time it stopped reading JMS
+(`gcloud pubsub subscriptions seek <subscription> --time=<time>`), which acknowledges those older
+copies. Seek no later than the earlier of when the consumer stopped reading JMS and the first
+publish to the topic by any publisher sending straight to Pub/Sub. A bridge reads a copy of each
+send, so until the consumer stopped reading JMS its bridged messages are, like Snowman's
+dual-publish copies, ones the consumer already processed, and the backlog is bridged only after it
+stopped. No consumer read direct-only messages over JMS, so seeking past them would acknowledge
+them unread. Copies
+published after the seek time arrive again, which consumers already tolerate. The seek can only
+replay messages the subscription still retains, so each consumer subscription must retain
+messages from that earliest time until the consumer switches: create it with
+`--message-retention-duration` at least the planned gap from that seek bound (the earlier of the
+consumer's JMS stop and the first direct publish) to the consumer's switch, plus the longest delay a cutover may slip, and with
+`--expiration-period=never`, since by default a subscription with no subscriber activity for 31
+days is deleted with everything it buffered, and with
+`--retain-acked-messages` if anything acknowledges messages on it before the switch (such as
+pulling the harness fixture or a bridged message for the checks above). The default is 7 days and
+the maximum 31; if the gap may exceed 31 days, the consumer must not wait that long to switch.
+Before seeking, confirm with `gcloud pubsub subscriptions describe <subscription>` that
+`messageRetentionDuration` reaches back past the seek time, `expirationPolicy` never expires and, where needed,
+`retainAckedMessages` is true; if not, the consumer does not switch.
+
+`PUBSUB_EMULATOR_HOST` connects in plaintext without credentials, so point it
+only at a local emulator. Integration tests in `MessagingProvidersITest` run against a Pub/Sub emulator
+when `PUBSUB_EMULATOR_HOST` is set and against ActiveMQ when
+`IT_ACTIVEMQ_BROKER_URL` is set:
+
+```
+docker run -d -p 127.0.0.1:8085:8085 gcr.io/google.com/cloudsdktool/google-cloud-cli:emulators \
+  gcloud beta emulators pubsub start --host-port=0.0.0.0:8085
+# No apache/activemq-classic image is published for 6.3.3; run the Apache distribution
+# (verify the download against its .sha512 file).
+# The stock config listens on all interfaces with no authentication; bind it to loopback.
+sed -i 's#://0.0.0.0:#://127.0.0.1:#' apache-activemq-6.3.3/conf/activemq.xml
+apache-activemq-6.3.3/bin/activemq start
+PUBSUB_EMULATOR_HOST=localhost:8085 IT_ACTIVEMQ_BROKER_URL=tcp://localhost:61616 mvn verify
+```
+
+`MessagingHarnessITest` is the send-only harness for the migration plan's consumer
+checks. It sends one payroll and one invoice fixture, with nested projects, through
+the adapters to `HARNESS_JMS_BROKER_URL`. For phase 1 this is the DC broker over the
+HA VPN, on the real `payroll-system-queue` and `invoice-system-queue`. It never
+consumes, so the real payroll and invoice consumers receive the messages, and it
+prints their correlation IDs (`EmployeeId-<HARNESS_EMPLOYEE_ID>`,
+`ClientID-<HARNESS_CLIENT_ID>`) and the expected fixtures as JSON, each line only after
+its send succeeds. If a run fails partway, rerun with a new `HARNESS_EMPLOYEE_ID` and a new
+`HARNESS_CLIENT_ID`: every run sends both fixtures, and a run stopped while waiting on Pub/Sub may already
+have delivered a message it never printed, so reusing either ID resends a message the queue already has.
+Tell the consumer owners which IDs the failed run used. Use disposable IDs
+agreed with the consumer owners. A successful run is a send only and does not pass,
+and neither does a matching correlation ID alone. The check passes only when payroll
+and invoice each consume their message from that broker, match its correlation ID,
+deserialize the `ObjectMessage` body and match every field of the printed fixture:
+payroll the full `EmployeeDTO` plus the `pristine=true` property, invoice the full
+`ClientDTO`, nested projects and dates included. Project dates are `java.sql.Date`, as
+in database-loaded projects, so consumers must accept that class. `HARNESS_JMS_USERNAME`, `HARNESS_JMS_PASSWORD` (Surefire strips
+`JMS_USERNAME` and `JMS_PASSWORD` from the test JVM), the queue names and, with
+`MESSAGING_PROVIDER=both`, the `PUBSUB_*` settings (project ID falling back to
+`GOOGLE_CLOUD_PROJECT`) are read from the environment; `pubsub` alone is rejected
+because it sends nothing to the DC broker.
+Run the same harness, pointed at the deployed broker, to produce the fixtures for the
+owner-run live gate; it must pass before writers move at the single production freeze, the only writer move: it sends through Snowman's 6.3.3 client,
+with nested projects in both fixtures.
+Credentialed non-loopback brokers must use `ssl://`, and the test JVM must trust the
+broker certificate:
+
+Read the password without echoing it so it stays out of shell history:
+
+```
+read -rs HARNESS_JMS_PASSWORD && export HARNESS_JMS_PASSWORD
+HARNESS_JMS_BROKER_URL=ssl://<dc-broker>:61617 HARNESS_EMPLOYEE_ID=<id> HARNESS_CLIENT_ID=<id> \
+  HARNESS_JMS_USERNAME=... mvn test -Dtest=MessagingHarnessITest -Dharness.send=true -Dliquibase.should.run=false
+```
 
 MySQL health uses a dedicated one-connection pool with the same JDBC settings
 as the application pool, so API pool saturation does not make the probe fail.

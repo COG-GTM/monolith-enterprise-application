@@ -5,12 +5,14 @@
  */
 package com.mycompany.entapp.snowman.infrastructure.messaging.adapter;
 
+import com.mycompany.entapp.snowman.infrastructure.messaging.MessagingProvider;
 import com.mycompany.entapp.snowman.infrastructure.messaging.PayrollSystemPort;
 import com.mycompany.entapp.snowman.infrastructure.messaging.dto.EmployeeDTO;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.context.annotation.Profile;
 import org.springframework.jms.core.JmsTemplate;
 import org.springframework.jms.core.MessagePostProcessor;
 import org.springframework.stereotype.Component;
@@ -20,6 +22,7 @@ import jakarta.jms.JMSException;
 import jakarta.jms.Message;
 
 @Component
+@Profile({MessagingProvider.ACTIVEMQ_PROFILE, "!" + MessagingProvider.PUBSUB_PROFILE})
 public class PayrollSystemAdapter implements PayrollSystemPort {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(PayrollSystemAdapter.class);

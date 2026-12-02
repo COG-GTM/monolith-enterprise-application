@@ -7,6 +7,9 @@
         </encoder>
     </appender>
     <turboFilter class="com.mycompany.entapp.snowman.infrastructure.management.SensitiveLoggingFilter"/>
+    <logger name="com.mycompany.entapp.snowman.messaging.DualPublishUnconfirmed" level="ERROR"/>
+    <logger name="com.mycompany.entapp.snowman.messaging.DualPublishConfirmed" level="INFO"/>
+    <logger name="io.grpc.netty.shaded.io.grpc.netty.NettyClientHandler" level="INFO"/>
     <root level="${LOG_LEVEL:-INFO}">
         <appender-ref ref="STDOUT"/>
     </root>
