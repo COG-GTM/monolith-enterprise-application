@@ -82,6 +82,8 @@ public class SecureActiveMQConnectionFactoryUTest {
         assertNull(factory.getTrustStorePassword());
         assertNull(factory.getKeyStore());
         assertNull(factory.getKeyStorePassword());
+        assertNull(factory.createTrustManager());
+        assertNull(factory.createKeyManager());
 
         factory.setTrustStore("file:/etc/snowman/truststore.jks");
         assertEquals("file:/etc/snowman/truststore.jks", factory.getTrustStore());

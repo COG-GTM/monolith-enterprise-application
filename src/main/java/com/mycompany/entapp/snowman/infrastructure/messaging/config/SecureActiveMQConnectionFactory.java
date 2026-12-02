@@ -8,6 +8,8 @@ package com.mycompany.entapp.snowman.infrastructure.messaging.config;
 import org.apache.activemq.ActiveMQSslConnectionFactory;
 import org.springframework.beans.factory.InitializingBean;
 
+import javax.net.ssl.KeyManager;
+import javax.net.ssl.TrustManager;
 import java.util.Locale;
 
 /**
@@ -52,6 +54,16 @@ public class SecureActiveMQConnectionFactory extends ActiveMQSslConnectionFactor
     @Override
     public void setKeyStorePassword(String keyStorePassword) {
         super.setKeyStorePassword(blankToNull(keyStorePassword));
+    }
+
+    @Override
+    protected TrustManager[] createTrustManager() throws Exception {
+        return trustStore == null ? null : super.createTrustManager();
+    }
+
+    @Override
+    protected KeyManager[] createKeyManager() throws Exception {
+        return keyStore == null ? null : super.createKeyManager();
     }
 
     static String requireTlsTransport(String brokerURL) {
