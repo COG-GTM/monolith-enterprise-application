@@ -3023,6 +3023,9 @@ class CloudRunPreflightTest(unittest.TestCase):
                 self.assertEqual(result.returncode, int(not success), result.stderr)
                 self.assertEqual("Keep the return write deny on until the DC app JVM has exited"
                                  in result.stdout, success and not retirement)
+                self.assertEqual(("a migrated reader's write is denied without a database change and an approved "
+                                  "writer succeeds through the approved path. Do not resume routine writes or CI "
+                                  "until both checks pass.") in result.stdout, success and not retirement)
                 self.assertEqual("Skip the marker checks only after the rollback window has closed and replication is retired."
                                  in result.stdout, success and not retirement)
                 self.assertEqual("Restored normal LATEST routing with reverse replication retired"

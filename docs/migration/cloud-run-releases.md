@@ -1400,8 +1400,10 @@ or the corresponding project number. Do not proceed unless resume succeeds.
    an authorized operator remove any remaining maintenance revision tags,
    wait for in-flight requests to drain, delete the maintenance revision,
    and verify it is absent with zero running instances.
-   Then resume writes through the verified IAP-backed
-   replacements. Confirm each writer succeeds as its own production identity.
+   Before resuming routine writes or CI, pass the
+   [post-fence reader and writer checks](#post-fence-reader-and-writer-checks).
+   Then resume writes through the verified IAP-backed replacements.
+   Confirm each writer succeeds as its own production identity.
    Keep queued legacy `/user` deletes paused until this routine-write release
    gate. Drain them only through verified IAP-backed replacements; passing an
    individual canary is not permission to drain the queue.
@@ -1451,6 +1453,31 @@ verify 100% of traffic follows the latest ready revision, not a pin left by a
 failed release or rollback. Restore latest-revision routing only after verifying
 the latest ready revision is the one intended to serve. After the Terraform
 apply, confirm the new revision receives 100% of traffic.
+
+### Post-fence reader and writer checks
+
+Migration through `iap_access_members` grants readers read access, not
+write access. Before lifting the temporary Cloud Run write fence, verify
+that the reader and writer roles are configured separately. If that split
+cannot be verified, keep the fence up. Keep routine writers and CI paused
+until these checks pass after the lift:
+
+1. On the final primary IAP hostname, use a migrated reader identity
+   with no writer grant. Confirm an authorized read returns the expected
+   record. Then submit an otherwise valid write to a supported route with
+   approved disposable data. Require an authorization denial and verify no
+   matching change in Cloud SQL. A denial from the old fence, a failed
+   sign-in, malformed input, or an application error does not prove the
+   role split.
+2. Through the approved writer path, use an approved writer's own
+   identity for an equivalent write on separately identified disposable
+   data. Require success and the expected Cloud SQL change; verify
+   exact-row cleanup. Do not enable a still-unapproved canary path or
+   use real data to complete this check.
+
+Record both outcomes. If either result fails or is inconclusive, restore
+and verify the temporary public write fence and keep routine writers and
+CI paused.
 
 ### Retire the isolated browser canary backend
 
@@ -2095,8 +2122,10 @@ Keep routine writers and CI paused throughout:
    resolves to that same revision. Repeat the exact-revision health and
    signed read and write-deny checks through the primary hostname, and
    confirm Quartz check-ins are still fresh and only from that revision.
-   Only then clear the public deny in a separate reviewed apply. If the handoff
-   or these rechecks fail, restore the write deny and the exact verified
+   Only then clear the public deny in a separate reviewed apply and run
+   the [post-fence reader and writer checks](#post-fence-reader-and-writer-checks)
+   on the primary hostname. If the handoff or these rechecks fail,
+   restore the write deny and the exact verified
    recovery pin, verify both live, and stop.
 
 If any earlier check fails, restore the write deny and verified
@@ -2110,7 +2139,7 @@ delete only the exact verified ID
 and name on restored Cloud SQL after confirming a unique match with no
 referencing projects. If the identity or uniqueness is uncertain, stop
 without deleting anything. Resume routine writers and CI only after the
-canaries, cleanup, and `LATEST` rechecks pass.
+canaries, cleanup, `LATEST` rechecks, and post-fence checks pass.
 
 #### Timed staging PITR rehearsals
 
@@ -2826,9 +2855,10 @@ channel only after this tagged handoff is complete and the window closes.
 If a check fails after stopping the DC app, restart and verify the
 read-only, Quartz-disabled app before restoring any DC route. Keep
 writes fenced on both sides. Only after all applicable checks pass,
-set `return_api_read_only = false` in an
-interactive apply, verify the lift on both configured API backends, and
-resume client writes and normal CI.
+set `return_api_read_only = false` in an interactive apply and verify
+the lift on the primary, leaving the permanent pre-DNS write deny intact.
+Pass the [post-fence reader and writer checks](#post-fence-reader-and-writer-checks)
+before resuming client writes and normal CI.
 
 <a id="retire-the-dc-reverse-replica"></a>
 

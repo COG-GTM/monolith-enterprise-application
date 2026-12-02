@@ -99,6 +99,7 @@ if [[ ${1:-} == --restore-latest-after-dns && ( $# == 2 || ( $# == 3 && "$3" == 
     echo "Restored normal LATEST routing with reverse replication retired; do not enable cutover, failback or tagged-return controls."
   else
     echo "Keep the return write deny on until the DC app JVM has exited and all applicable return checks pass."
+    echo "After lifting the temporary Cloud Run fence, verify a migrated reader's write is denied without a database change and an approved writer succeeds through the approved path. Do not resume routine writes or CI until both checks pass."
     echo "Keep queued legacy /user deletes paused until all post-DNS checks pass, the public fence lifts, and routine writes resume. Drain them only through verified IAP-backed replacements."
     echo "While DC reverse replication is active, verify both marker GTIDs and row changes. Skip the marker checks only after the rollback window has closed and replication is retired."
   fi

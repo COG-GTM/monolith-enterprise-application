@@ -418,6 +418,13 @@ NAT64 prefix and rehearse the DNS checks and signed-in staging read from
 a representative IPv6-only DNS64 network, or record "no DNS64 clients".
 Once production DNS passes, require a successful primary
 Cloud Run IAP read per reader, including ordinary and migrated DC readers.
+Migration through `iap_access_members` grants read access, not write
+access. After lifting the temporary Cloud Run fence for first cutover,
+return from DC, or PITR, require the
+[post-fence reader and writer checks](../migration/cloud-run-releases.md#post-fence-reader-and-writer-checks):
+a valid disposable write by a migrated reader is denied without a
+database change, and an approved writer succeeds through the approved
+path. Restore the fence on failure and keep routine writes and CI paused.
 From each affected production DNS64 client network, verify the authorized
 read over NAT64 with a connected peer matching the validated synthesized AAAA.
 Terraform requires both `iap_synthetic_probe_service_account_email` and

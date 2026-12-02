@@ -331,6 +331,14 @@ probes and logging changes. For PITR, check the primary only.
 Require an ordinary signed read to return
 HTTP 200. Saved-plan review, not
 Terraform, enforces the order.
+After the temporary Cloud Run fence lifts, run the
+[post-fence reader and writer checks](docs/migration/cloud-run-releases.md#post-fence-reader-and-writer-checks)
+before resuming routine writes or CI after first cutover, return from DC,
+or PITR. An authenticated migrated reader must still be able to read but
+must be denied an otherwise valid disposable write without a database
+change. An approved writer must succeed through the approved path and
+verify the expected change and cleanup. Restore the fence if either
+check fails or is inconclusive.
 When [retiring the DC reverse replica](docs/migration/cloud-run-releases.md#retire-the-dc-reverse-replica),
 clear `pitr_cloud_run_only` in the same saved plan that closes the rollback
 window and attests retirement. Stop if it changes Cloud Run or the URL map.
@@ -1280,6 +1288,8 @@ Before any routing change, verify each `iap_access_members` caller has
 access on the production main and DC API IAP backends (not DC verification).
 Require each reader to complete a read through production main IAP after DNS
 moves. A pre-DNS canary read does not satisfy this main-backend check.
+Migration through `iap_access_members` does not grant Cloud Run write
+access; these reader identities stay read-only after the fence lifts.
 Never delete a production writer's own row as a canary: this would remove
 the writer's unique `iap_subject` binding.
 
