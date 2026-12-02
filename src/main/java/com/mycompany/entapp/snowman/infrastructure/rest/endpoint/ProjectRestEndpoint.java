@@ -9,12 +9,14 @@ import com.mycompany.entapp.snowman.domain.model.Project;
 import com.mycompany.entapp.snowman.domain.service.ProjectService;
 import com.mycompany.entapp.snowman.infrastructure.rest.mappers.ProjectResourceMapper;
 import com.mycompany.entapp.snowman.infrastructure.rest.resources.ProjectResource;
+import com.mycompany.entapp.snowman.infrastructure.rest.security.RequestBodyLimitFilter.ConsumesForm;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestMethod;
 import org.springframework.web.bind.annotation.RestController;
 
 import jakarta.validation.Valid;
@@ -28,26 +30,28 @@ public class ProjectRestEndpoint {
     @Autowired
     private ProjectService projectService;
 
-    @RequestMapping("/{projectId}")
+    @RequestMapping(value = "/{projectId:(?!create$|update$).+}", method = RequestMethod.GET)
     public ResponseEntity<ProjectResource> getProject(@PathVariable Integer projectId) {
         Project project = projectService.getProject(projectId);
         ProjectResource projectResource = ProjectResourceMapper.mapToProjectResource(project);
         return ResponseEntity.ok(projectResource);
     }
 
-    @RequestMapping("/create")
+    @ConsumesForm
+    @RequestMapping(value = "/create", method = RequestMethod.POST)
     public ResponseEntity<?> createProject(@Valid ProjectResource projectResource) {
         Project project = ProjectResourceMapper.mapToProject(projectResource);
         projectService.createProject(project);
         return ResponseEntity.ok().build();
     }
 
-    @RequestMapping("/{projectId}/delete")
+    @RequestMapping(value = "/{projectId}/delete", method = RequestMethod.DELETE)
     public void deleteProject(@PathVariable Integer projectId) {
         projectService.deleteProject(projectId);
     }
 
-    @RequestMapping("/update")
+    @ConsumesForm
+    @RequestMapping(value = "/update", method = RequestMethod.POST)
     public ResponseEntity<?> updateProject(ProjectResource projectResource) {
         Project project = ProjectResourceMapper.mapToProject(projectResource);
         projectService.updateProject(project);

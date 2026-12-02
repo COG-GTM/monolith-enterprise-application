@@ -12,5 +12,7 @@ public interface UserDao {
 
     void saveUser(User user);
 
-    void removeUser(int userId);
+    boolean removeUser(int userId);
+
+    boolean removeUser(int userId, String subject);
 }

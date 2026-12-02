@@ -1,9 +1,2 @@
-CREATE USER 'username'@'localhost' IDENTIFIED BY 'password';
-
-GRANT ALL PRIVILEGES ON * . * TO 'user'@'localhost';
-
-FLUSH PRIVILEGES;
-
-CREATE DATABASE SNOWMAN;
-
-USE SNOWMAN;
+-- Private local development only. Create the local account using the README quickstart.
+CREATE DATABASE IF NOT EXISTS snowman;

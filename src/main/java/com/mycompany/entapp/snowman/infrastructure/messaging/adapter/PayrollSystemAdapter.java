@@ -33,7 +33,7 @@ public class PayrollSystemAdapter implements PayrollSystemPort {
     @Override
     public void sendEmployeeInfo(final EmployeeDTO employeeDTO) {
 
-        LOGGER.info("Sending Employee Info {} to external Payroll system", employeeDTO);
+        LOGGER.info("Sending employee ID {} to Payroll System", employeeDTO.getId());
 
         // Flatten the Object here - external Payroll system does not expect an Object
         jmsTemplate.convertAndSend(employeeDTO, new MessagePostProcessor() {

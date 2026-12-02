@@ -2,11 +2,4 @@
         xmlns="http://www.ehcache.org/v3"
         xsi:schemaLocation="http://www.ehcache.org/v3 http://www.ehcache.org/schema/ehcache-core-3.0.xsd">
 
-    <cache alias="clientFindCache">
-        <expiry>
-            <ttl unit="seconds">600</ttl>
-        </expiry>
-        <heap unit="entries">10000</heap>
-    </cache>
-
 </config>

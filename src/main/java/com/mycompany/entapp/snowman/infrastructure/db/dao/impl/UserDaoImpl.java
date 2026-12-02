@@ -21,6 +21,7 @@ public class UserDaoImpl implements UserDao {
     private static final String GET_USER_WITH_USERID_QUERY = "SELECT * FROM user where id = ?";
 
     private static final String DELETE_USER_WITH_USERID = "DELETE FROM user where id = ?";
+    private static final String DELETE_USER_WITH_USERID_AND_SUBJECT = "DELETE FROM user where id = ? and iap_subject = ?";
 
     @Autowired
     private JdbcTemplate jdbcTemplate;
@@ -34,10 +35,11 @@ public class UserDaoImpl implements UserDao {
                 User user = new User();
                 user.setUserId(rs.getInt("id"));
                 user.setFirstname(rs.getString("firstname"));
-                user.setLastname(rs.getString("lastname"));
+                user.setLastname(rs.getString("secondname"));
                 user.setUsername(rs.getString("username"));
                 user.setPassword(rs.getString("password"));
                 user.setEmail(rs.getString("email"));
+                user.setIapSubject(rs.getString("iap_subject"));
                 return user;
             }
         });
@@ -50,7 +52,13 @@ public class UserDaoImpl implements UserDao {
     }
 
     @Override
-    public void removeUser(int userId) {
-        jdbcTemplate.update(DELETE_USER_WITH_USERID, userId);
+    public boolean removeUser(int userId) {
+        return jdbcTemplate.update(DELETE_USER_WITH_USERID, userId) > 0;
     }
+
+    @Override
+    public boolean removeUser(int userId, String subject) {
+        return jdbcTemplate.update(DELETE_USER_WITH_USERID_AND_SUBJECT, userId, subject) > 0;
+    }
+
 }

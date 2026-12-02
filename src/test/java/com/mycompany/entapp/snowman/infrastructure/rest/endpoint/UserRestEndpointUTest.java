@@ -9,6 +9,7 @@ import com.mycompany.entapp.snowman.domain.model.User;
 import com.mycompany.entapp.snowman.domain.service.impl.UserServiceImpl;
 import com.mycompany.entapp.snowman.infrastructure.rest.mappers.UserResourceMapper;
 import com.mycompany.entapp.snowman.infrastructure.rest.resources.UserResource;
+import com.mycompany.entapp.snowman.infrastructure.rest.security.IapIdentity;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.mockito.InjectMocks;
@@ -25,17 +26,22 @@ import static org.junit.Assert.assertTrue;
 @RunWith(MockitoJUnitRunner.class)
 public class UserRestEndpointUTest {
 
+    private static final String OWNER_SUBJECT = "accounts.google.com:1001";
+    private static final IapIdentity.Caller OWNER = new IapIdentity.Caller(OWNER_SUBJECT, false);
+
     @Mock
     private UserServiceImpl userService;
 
     @InjectMocks
-    private UserRestEndpoint classInTest = new UserRestEndpoint();
+    private UserRestEndpoint classInTest;
 
 
     @Test
     public void getUserWithUserIdShouldReturnTheUser() {
         try (MockedStatic<UserResourceMapper> mockedMapper = Mockito.mockStatic(UserResourceMapper.class)) {
             User user = new User();
+            user.setEmail("Email");
+            user.setIapSubject(OWNER_SUBJECT);
 
             UserResource userResource = new UserResource();
             userResource.setUserId(1);
@@ -49,7 +55,7 @@ public class UserRestEndpointUTest {
 
             mockedMapper.when(() -> UserResourceMapper.mapUserToUserResource(user)).thenReturn(userResource);
 
-            ResponseEntity<UserResource> responseEntity = classInTest.getUser("1");
+            ResponseEntity<UserResource> responseEntity = classInTest.getUser(1, OWNER);
 
             assertTrue(responseEntity.getStatusCode() == HttpStatus.OK);
             assertEquals(userResource, responseEntity.getBody());
@@ -82,6 +88,7 @@ public class UserRestEndpointUTest {
     public void testUpdateUser(){
         try (MockedStatic<UserResourceMapper> mockedMapper = Mockito.mockStatic(UserResourceMapper.class)) {
             UserResource userResource = new UserResource();
+            userResource.setUserId(1);
 
             User user = new User();
             user.setUserId(1);
@@ -93,8 +100,10 @@ public class UserRestEndpointUTest {
 
             mockedMapper.when(() -> UserResourceMapper.mapUserResourceToUser(userResource)).thenReturn(user);
             Mockito.doNothing().when(userService).updateUser(user);
+            user.setIapSubject(OWNER_SUBJECT);
+            Mockito.when(userService.findUser("1")).thenReturn(user);
 
-            classInTest.updateExistingUser(userResource);
+            classInTest.updateExistingUser(userResource, OWNER);
 
             Mockito.verify(userService, Mockito.times(1)).updateUser(user);
         }
@@ -104,9 +113,9 @@ public class UserRestEndpointUTest {
     public void testDeleteUser(){
         int userId = 1;
 
-        Mockito.doNothing().when(userService).deleteUser(userId);
+        Mockito.when(userService.deleteUser(userId)).thenReturn(true);
 
-        classInTest.deleteUser(userId);
+        classInTest.deleteUser(userId, new IapIdentity.Caller("accounts.google.com:1002", true));
 
         Mockito.verify(userService, Mockito.times(1)).deleteUser(userId);
     }

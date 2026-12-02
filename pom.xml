@@ -34,9 +34,24 @@
         <joda.time.version>2.12.7</joda.time.version>
         <jcache.version>1.1.1</jcache.version>
         <ehcache.version>3.10.8</ehcache.version>
-        <activemq.version>6.1.4</activemq.version>
+        <activemq.version>6.3.3</activemq.version>
         <quartz.version>2.5.0</quartz.version>
+        <liquibase.version>4.29.2</liquibase.version>
+        <hikari.version>6.3.3</hikari.version>
+        <logback.version>1.5.32</logback.version>
+        <nimbus-jwt.version>10.9.1</nimbus-jwt.version>
+        <cloud-sql-connector.version>1.31.1</cloud-sql-connector.version>
     </properties>
+
+    <dependencyManagement>
+        <dependencies>
+            <dependency>
+                <groupId>com.google.protobuf</groupId>
+                <artifactId>protobuf-java</artifactId>
+                <version>4.36.2</version>
+            </dependency>
+        </dependencies>
+    </dependencyManagement>
 
     <dependencies>
 
@@ -121,6 +136,13 @@
         </dependency>
 
         <dependency>
+            <groupId>org.liquibase</groupId>
+            <artifactId>liquibase-core</artifactId>
+            <version>${liquibase.version}</version>
+            <scope>test</scope>
+        </dependency>
+
+        <dependency>
             <groupId>org.apache.commons</groupId>
             <artifactId>commons-lang3</artifactId>
             <version>${apache.commons-lang3.version}</version>
@@ -151,6 +173,19 @@
         </dependency>
 
         <dependency>
+            <groupId>com.nimbusds</groupId>
+            <artifactId>nimbus-jose-jwt</artifactId>
+            <version>${nimbus-jwt.version}</version>
+        </dependency>
+
+        <dependency>
+            <groupId>org.springframework</groupId>
+            <artifactId>spring-test</artifactId>
+            <version>${spring.version}</version>
+            <scope>test</scope>
+        </dependency>
+
+        <dependency>
             <groupId>org.hsqldb</groupId>
             <artifactId>hsqldb</artifactId>
             <version>${hyperSql.version}</version>
@@ -175,15 +210,22 @@
         </dependency>
 
         <dependency>
+            <groupId>com.google.cloud.sql</groupId>
+            <artifactId>mysql-socket-factory-connector-j-8</artifactId>
+            <version>${cloud-sql-connector.version}</version>
+            <scope>runtime</scope>
+        </dependency>
+
+        <dependency>
             <groupId>org.slf4j</groupId>
             <artifactId>slf4j-api</artifactId>
             <version>${slf4j.api.version}</version>
         </dependency>
 
         <dependency>
-            <groupId>org.slf4j</groupId>
-            <artifactId>slf4j-simple</artifactId>
-            <version>${slf4j.api.version}</version>
+            <groupId>ch.qos.logback</groupId>
+            <artifactId>logback-classic</artifactId>
+            <version>${logback.version}</version>
         </dependency>
 
         <dependency>
@@ -193,9 +235,9 @@
         </dependency>
 
         <dependency>
-            <groupId>org.hibernate.orm</groupId>
-            <artifactId>hibernate-c3p0</artifactId>
-            <version>${hibernate.core.version}</version>
+            <groupId>com.zaxxer</groupId>
+            <artifactId>HikariCP</artifactId>
+            <version>${hikari.version}</version>
         </dependency>
 
         <dependency>
@@ -252,6 +294,13 @@
             <groupId>org.apache.activemq</groupId>
             <artifactId>activemq-client</artifactId>
             <version>${activemq.version}</version>
+        </dependency>
+
+        <dependency>
+            <groupId>org.apache.activemq</groupId>
+            <artifactId>activemq-broker</artifactId>
+            <version>${activemq.version}</version>
+            <scope>test</scope>
         </dependency>
 
         <dependency>
@@ -317,6 +366,11 @@
                 <groupId>org.apache.maven.plugins</groupId>
                 <artifactId>maven-surefire-plugin</artifactId>
                 <version>3.2.5</version>
+                <configuration>
+                    <excludedEnvironmentVariables>
+                        JDBC_URL,JDBC_USERNAME,JDBC_PASSWORD,JMS_BROKER_URL,JMS_USERNAME,JMS_PASSWORD
+                    </excludedEnvironmentVariables>
+                </configuration>
             </plugin>
 
             <plugin>
@@ -373,13 +427,40 @@
             <plugin>
                 <groupId>org.liquibase</groupId>
                 <artifactId>liquibase-maven-plugin</artifactId>
-                <version>4.29.2</version>
+                <version>${liquibase.version}</version>
                 <configuration>
                     <propertyFile>src/main/resources/db/liquibase.properties</propertyFile>
+                    <driver>com.mycompany.entapp.snowman.infrastructure.db.LiquibaseJdbcDriver</driver>
+                    <verbose>false</verbose>
                 </configuration>
             </plugin>
 
         </plugins>
     </build>
+
+    <profiles>
+        <profile>
+            <id>liquibase-jdbc-url</id>
+            <activation>
+                <property>
+                    <name>env.JDBC_URL</name>
+                </property>
+            </activation>
+            <properties>
+                <liquibase.url>jdbc:mysql://liquibase-env.invalid/snowman</liquibase.url>
+            </properties>
+        </profile>
+        <profile>
+            <id>liquibase-jdbc-username</id>
+            <activation>
+                <property>
+                    <name>env.JDBC_USERNAME</name>
+                </property>
+            </activation>
+            <properties>
+                <liquibase.username>${env.JDBC_USERNAME}</liquibase.username>
+            </properties>
+        </profile>
+    </profiles>
 
 </project>

@@ -7,11 +7,14 @@
 
     <cache:annotation-driven/>
 
-    <bean id="jCacheManager" class="org.springframework.cache.jcache.JCacheManagerFactoryBean">
-        <property name="cacheManagerUri" value="classpath:webapp/WEB-INF/ehcache.xml"/>
-    </bean>
-    <bean id="cacheManager" class="org.springframework.cache.jcache.JCacheCacheManager">
-        <property name="cacheManager" ref="jCacheManager"/>
+    <bean id="cacheManager" class="org.springframework.cache.support.SimpleCacheManager">
+        <property name="caches">
+            <list>
+                <bean class="org.springframework.cache.support.NoOpCache">
+                    <constructor-arg value="clientFindCache"/>
+                </bean>
+            </list>
+        </property>
     </bean>
 
 </beans>

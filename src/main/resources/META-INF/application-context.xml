@@ -8,10 +8,9 @@
          http://www.springframework.org/schema/context http://www.springframework.org/schema/context/spring-context.xsd">
 
     <import resource="application-context-db.xml" />
+    <import resource="application-context-health.xml" />
     <import resource="application-context-cache.xml" />
     <import resource="application-context-messaging.xml" />
-    <import resource="application-context-scheduling.xml" />
-    <import resource="application-context-rest.xml" />
 
     <!-- enabling @Controllers scanning -->
     <context:component-scan base-package="com.mycompany.entapp.snowman">
@@ -23,6 +22,15 @@
     <mvc:annotation-driven validator="validator">
         <mvc:path-matching path-matcher="antPathMatcher" trailing-slash="true"/>
     </mvc:annotation-driven>
+
+    <mvc:interceptors>
+        <bean class="com.mycompany.entapp.snowman.infrastructure.rest.security.RequestBodyLimitFilter$RejectUnexpectedBody"/>
+        <bean class="com.mycompany.entapp.snowman.infrastructure.rest.security.UserIapInterceptor" factory-method="fromEnvironment">
+            <constructor-arg ref="iapIdentity"/>
+            <constructor-arg ref="unsignedApiReadBudget"/>
+        </bean>
+        <bean class="com.mycompany.entapp.snowman.infrastructure.rest.security.RequestBodyLimitFilter$Enforce"/>
+    </mvc:interceptors>
 
     <bean id="antPathMatcher" class="org.springframework.util.AntPathMatcher"/>
 

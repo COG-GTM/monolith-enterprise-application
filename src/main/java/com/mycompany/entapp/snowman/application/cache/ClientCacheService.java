@@ -6,5 +6,5 @@
 package com.mycompany.entapp.snowman.application.cache;
 
 public interface ClientCacheService {
-    void clearCache();
+    boolean clearCache();
 }

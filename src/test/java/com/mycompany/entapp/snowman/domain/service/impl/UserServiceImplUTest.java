@@ -66,9 +66,9 @@ public class UserServiceImplUTest {
     public void testDeleteUser(){
         int userId = 1;
 
-        Mockito.doNothing().when(userDao).removeUser(userId);
+        Mockito.when(userDao.removeUser(userId)).thenReturn(true);
 
-        userService.deleteUser(userId);
+        org.junit.Assert.assertTrue(userService.deleteUser(userId));
 
         Mockito.verify(userDao, Mockito.times(1)).removeUser(userId);
     }
