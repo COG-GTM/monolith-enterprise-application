@@ -2259,7 +2259,10 @@ writes fenced; do not grant execution back to CI.
    reader rules with the temporary fence off. Using a migrated reader's
    credential, require IAP denial for a signed disposable client write
    outside the scope and a Cloud Armor HTTP 403 for a signed non-GET/HEAD
-   request on that reader's exact allowed path. Verify neither request
+   request on that reader's exact allowed path. For each migrated employee
+   reader, exercise this with a signed `DELETE /employee/{id}` on an
+   allowlisted disposable fixture in staging and verify the priority-20
+   deny. Verify neither request
    reached the app or changed any rows. Rehearse these same checks in
    staging. If either check fails, restore the public write fence and
    follow the isolated-listener failure procedure below.
@@ -3348,6 +3351,10 @@ backend and stop if anyone other than the canary principal has access.
    `dc_failback.write_canary_verified = true`. Apply only after confirming it
    removes the priority-10 DC API rule without changing routes or Cloud Run
    fences. Verify the live policy and signed reads before resuming writers.
+   Confirm the permanent priority-20 reader rule is still enforced on the
+   DC API and that migrated readers have no unscoped grant there. Rehearse
+   the signed employee DELETE denial on the routed staging DC API after
+   removing its temporary fence; require an intact disposable fixture.
 
 8. **Only after health and API traffic are on DC and the post-switch checks
    pass**, restore Cloud SQL connector enforcement in the separate

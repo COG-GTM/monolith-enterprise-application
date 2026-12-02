@@ -93,3 +93,6 @@ class CutoverReaderProbeTest(unittest.TestCase):
             with self.subTest(probe=probe):
                 self.assertLess(fence_removal, cutover.index(probe))
                 self.assertLess(cutover.index(probe), resume)
+        employee_probe = cutover.index("signed `DELETE /employee/{id}`")
+        self.assertLess(fence_removal, employee_probe)
+        self.assertLess(employee_probe, resume)
