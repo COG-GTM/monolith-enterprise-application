@@ -1805,6 +1805,8 @@ run "open_only_isolated_browser_listener_during_cutover" {
   assert {
     condition = (
       output.browser_writer_canary_endpoint.iap_audience == var.browser_writer_canary_iap_audience &&
+      output.programmatic_writer_canary_iap_audience == "/projects/123456789012/global/backendServices/12345" &&
+      output.programmatic_writer_canary_iap_audience == output.browser_writer_canary_endpoint.iap_audience &&
       one([for env in google_cloud_run_v2_service.app.template[0].containers[0].env : env.value if env.name == "IAP_AUDIENCE"]) == join(",", [var.iap_audience, var.browser_writer_canary_iap_audience]) &&
       length(google_compute_global_forwarding_rule.browser_canary) == 1 &&
       one(google_compute_url_map.browser_canary).default_service == "isolated-browser-backend" &&

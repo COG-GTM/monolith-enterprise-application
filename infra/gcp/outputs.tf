@@ -52,12 +52,17 @@ output "load_balancer_ip" {
 }
 
 output "browser_writer_canary_endpoint" {
-  description = "Isolated listener IPv4 address (never publish in DNS) and IAP audience for final-hostname browser writer canaries."
+  description = "Isolated listener IPv4 address (never publish in DNS) and IAP audience for browser and programmatic final-hostname writer canaries."
   sensitive   = true
   value = local.browser_canary_audience == null ? null : {
     ip_address   = one(google_compute_global_address.browser_canary).address
     iap_audience = local.browser_canary_audience
   }
+}
+
+output "programmatic_writer_canary_iap_audience" {
+  description = "Numeric IAP JWT audience of the shared isolated writer backend, or null when the canary backend is not configured."
+  value       = local.browser_canary_audience
 }
 
 output "dc_verification_endpoint" {

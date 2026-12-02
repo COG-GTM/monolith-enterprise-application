@@ -2299,9 +2299,14 @@ Application IAP JWT and route authorization checks still apply.
    Run the IAP inheritance preflight on this backend before opening
    it and after any access change. Verify full request logging and the
    password-query exclusion on all applicable sinks. Record the isolated
-   address and numeric audience from `browser_writer_canary_endpoint`;
-   independently verify the live backend ID, project number, IAP policy,
-   and trusted certificate for the final hostname. Set
+   address from `browser_writer_canary_endpoint` and the numeric JWT
+   audience from `terraform output -raw programmatic_writer_canary_iap_audience`.
+   Browser and programmatic canaries share that audience; it must match
+   `browser_writer_canary_endpoint.iap_audience`. Compare it to
+   `/projects/PROJECT_NUMBER/global/backendServices/BACKEND_ID` using
+   the live project number and numeric ID of the `snowman-browser-canary`
+   backend. Verify the live IAP policy and trusted certificate for the
+   final hostname. Set
    `browser_writer_canary_iap_audience` in Terraform and
    `BROWSER_WRITER_CANARY_IAP_AUDIENCE` in the target GitHub Actions
    environment to that same value before deploying. Verify both against the
