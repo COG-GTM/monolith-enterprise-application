@@ -135,11 +135,24 @@ Running update patches:
 mvn liquibase:update
 ```
 
-And to rollback those particular patches:
+To roll back those patches on a local or disposable database only:
 
 ```xml
 mvn liquibase:rollback -Dliquibase.rollbackCount=1
 ```
+
+Never run `liquibase:rollback` on legacy DC production data: changeset 004's
+rollback truncates the `user` table. Use a reviewed forward changeset or
+restore from backup instead.
+
+For Cloud SQL, use a reviewed forward changeset through the
+[guarded Liquibase flow](infra/gcp/README.md#liquibase-job-drift-gate).
+CI pushes the reviewed image to Artifact Registry and records its digest;
+the separate executor updates the job to that digest and runs it only after
+the stored configuration passes `liquibase-job.jq`. If data was lost, use
+[PITR during the rollback window](infra/gcp/README.md#outage-forced-failback-fence)
+or [PITR after DC retirement](infra/gcp/README.md#recover-with-pitr-after-dc-retirement).
+Do not run `liquibase:rollback` against Cloud SQL.
 
 ### <a name="scalability"></a>Scalability
 
@@ -180,9 +193,13 @@ See [Scalability](#scalability) for more info.
 1. Failover and Recovery
 2. Disaster and Recovery
 
+For the GCP deployment, the [operations runbook](infra/gcp/README.md)
+covers Cloud SQL HA failover, point-in-time recovery (PITR), and controlled
+failback to the legacy data center during the rollback window.
+
 #### Failover and Recovery
 
-No F&R is supported. 
+The legacy standalone deployment has no built-in failover or recovery.
 
 You can failover the application easily (assuming you are running 
 multiple instances to mimic multiple nodes servers). Just do a:
@@ -197,8 +214,8 @@ But there is no Recovery. Because no Clustering options. Refer to [Clustering](#
 
 #### Disaster and Recovery
 
-Although not specifically supported here, you can achieve this also. Manual intervention is required 
-though in order to start up the application (or group of applications) together. 
+The legacy standalone deployment requires manual intervention to restart
+the application or group of applications.
 
 To do Disaster Recovery a.k.a DR, you need to have the concept of a "Site". Commonly, use 
 multiple sites. For simplicity, assume 2 sites - 1 Primary Site and the other is Standby Site.
