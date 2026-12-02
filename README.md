@@ -45,10 +45,13 @@ backend web service.
 - Java JDK 7
 - Maven
 - MySQL
+- ActiveMQ broker (TLS + authentication)
  
  
 1. Start up MySQL Server 
-2. run `run.sh` script
+2. Start an ActiveMQ broker with an authenticated `ssl://` connector and export `JMS_USERNAME`/`JMS_PASSWORD`
+   (plus `JMS_SSL_TRUSTSTORE` if its certificate isn't in the JVM truststore); see [Messaging](#messaging)
+3. run `run.sh` script
 
 ### <a name="architecture"></a>Software Architecture
 
@@ -97,6 +100,30 @@ Communication to 3rd party external systems is primarily achieved via messaging 
 implementing underlying Messaging System (Message Brokers, Message Queues, Topics).
  
 Apache ActiveMQ is JMS compliant belonging to open source apache foundation. One of the commonly used MQ out there. 
+
+The broker connection must be TLS-encrypted and authenticated; the application refuses to start otherwise.
+Configure it through environment variables:
+
+| Variable | Purpose |
+|---|---|
+| `JMS_BROKER_URL` | Broker URL, default `ssl://localhost:61617`; only the `ssl://` transport is accepted (no `failover:`/`static:` composites) |
+| `JMS_USERNAME` / `JMS_PASSWORD` | Broker credentials (required) |
+| `JMS_SSL_TRUSTSTORE` / `JMS_SSL_TRUSTSTORE_PASSWORD` | Optional truststore (filesystem path or `file:` URL); blank uses the JVM default (`javax.net.ssl.trustStore`); the password is required when a truststore is set |
+| `JMS_SSL_KEYSTORE` / `JMS_SSL_KEYSTORE_PASSWORD` | Optional client keystore for brokers that require client certificates; the password is required when a keystore is set |
+
+On the broker:
+- expose only an `ssl://` transport connector;
+- disable anonymous access (`simpleAuthenticationPlugin` with `anonymousAccessAllowed="false"`, or `jaasAuthenticationPlugin`,
+  which has no anonymous access);
+- enable `authorizationPlugin` so other authenticated users can't read payroll/invoice data. Grant the Snowman user
+  write on queues `payroll-system-queue` and `invoice-system-queue` and topic `notification-topic`, and
+  read/admin on `ActiveMQ.Advisory.TempQueue,ActiveMQ.Advisory.TempTopic` (the client's default advisory
+  subscription on connect). Pre-create the two
+  queues and the topic (e.g. `<destinations>` in `activemq.xml`), or also grant admin on them so the first send can create them.
+
+Before cutting over, pre-create the destinations (consumers with only read can't create them), then move the Payroll, Invoice and notification consumers to the `ssl://` connector with their own
+credentials, and grant each of them read on the destination it consumes plus read/admin on
+`ActiveMQ.Advisory.TempQueue,ActiveMQ.Advisory.TempTopic`.
 
 ### <a name="caching"></a>Caching
 
