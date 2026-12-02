@@ -126,6 +126,9 @@ attaching to Snowman itself:
 distributing, ship `Snowman.jar` and `lib/`; the operator supplies MySQL Connector/J as `drivers/mysql-connector-j.jar`.
 Generate a full license report with `mvn org.codehaus.mojo:license-maven-plugin:aggregate-third-party-report`.
 
+CDDL-1.1/GPL-2.0-with-Classpath-Exception jars (e.g. `javax.ws.rs-api`, `javax.el`) stay inside `Snowman.jar`: the
+Classpath Exception permits bundling them unmodified.
+
 ### <a name="embedded-jetty"></a>Embedded Jetty
 
 Rather than deploying the application in either a full blown JavaEE application server (JBoss/Wildfly, Websphere, Weblogic, Geronimo etc)
