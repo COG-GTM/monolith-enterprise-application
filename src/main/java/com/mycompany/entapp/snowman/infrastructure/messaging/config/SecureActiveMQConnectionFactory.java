@@ -10,6 +10,8 @@ import org.springframework.beans.factory.InitializingBean;
 
 import javax.net.ssl.KeyManager;
 import javax.net.ssl.TrustManager;
+import java.net.URI;
+import java.net.URISyntaxException;
 
 /**
  * ActiveMQ connection factory that refuses to start unless the broker connection is
@@ -76,7 +78,12 @@ public class SecureActiveMQConnectionFactory extends ActiveMQSslConnectionFactor
         String scheme = schemeOf(url);
         if (!"ssl".equals(scheme)) {
             throw new IllegalStateException("JMS broker URL must use the ssl:// transport (e.g. ssl://host:61617), got scheme: "
-                    + (scheme.isEmpty() ? "<none>" : scheme));
+                    + (scheme.matches("[A-Za-z][A-Za-z0-9+.-]{0,15}") ? scheme : "<invalid>"));
+        }
+        try {
+            new URI(url);
+        } catch (URISyntaxException e) {
+            throw new IllegalStateException("JMS broker URL is not a valid URI");
         }
         return url;
     }

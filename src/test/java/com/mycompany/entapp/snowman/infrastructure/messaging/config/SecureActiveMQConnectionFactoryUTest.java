@@ -53,7 +53,7 @@ public class SecureActiveMQConnectionFactoryUTest {
 
     @Test
     public void errorMessageDoesNotEchoBrokerUrl() {
-        for (String url : new String[]{"tcp://user:pw@broker:61616?jms.password=topsecret", "not a uri %% topsecret"}) {
+        for (String url : new String[]{"tcp://user:pw@broker:61616?jms.password=topsecret", "not a uri %% topsecret", "ssl://user:topsecret@broker:61617/%%", "admin topsecret:x@broker"}) {
             try {
                 new SecureActiveMQConnectionFactory(url);
                 fail("expected rejection");
