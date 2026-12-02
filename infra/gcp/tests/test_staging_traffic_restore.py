@@ -68,6 +68,19 @@ staging_run_api() {
 
 
 class CutoverReaderProbeTest(unittest.TestCase):
+    def test_fairness_limits_are_checked_on_the_named_revision_before_traffic(self):
+        readme = (Path(__file__).resolve().parents[1] / "README.md").read_text()
+        cutover = readme.split("5. After Quartz preflight succeeds", 1)[1]
+        self.assertLess(
+            cutover.index("exact writable `API_REVISION`"),
+            cutover.index('--to-revisions="${API_REVISION}=100"'),
+        )
+        dc_return = readme.split("On success, keep the verifier job", 1)[1]
+        self.assertLess(
+            dc_return.index("writable `RETURN_REVISION`"),
+            dc_return.index("cloud-run-promote-return.sh"),
+        )
+
     def test_predns_verifier_negative_probes_block_the_freeze(self):
         readme = (Path(__file__).resolve().parents[1] / "README.md").read_text()
         preflight = readme.split("From an approved programmatic probe identity", 1)[1].split(
