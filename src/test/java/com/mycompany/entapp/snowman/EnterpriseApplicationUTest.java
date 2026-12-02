@@ -103,8 +103,9 @@ public class EnterpriseApplicationUTest {
 
     @Test
     public void testRunningServer_withKeystore_shouldServeHttpsWithHstsAndRedirectPlainHttp() throws Exception {
-        int httpPort = freePort();
-        int httpsPort = freePort();
+        int[] ports = twoFreePorts();
+        int httpPort = ports[0];
+        int httpsPort = ports[1];
         ServerSettings settings = settings(keyStore.getAbsolutePath(), keyStorePassword, httpPort, httpsPort);
         server = EnterpriseApplication.createServer(settings);
         server.setHandler(EnterpriseApplication.createHandler(settings, new FixedResponseHandler()));
@@ -128,8 +129,9 @@ public class EnterpriseApplicationUTest {
 
     @Test
     public void testRunningServer_withKeystore_shouldRedirectAbsoluteHttpsUriSentOverPlainHttp() throws Exception {
-        int httpPort = freePort();
-        int httpsPort = freePort();
+        int[] ports = twoFreePorts();
+        int httpPort = ports[0];
+        int httpsPort = ports[1];
         startServer(httpPort, httpsPort);
 
         try (Socket socket = new Socket("localhost", httpPort)) {
@@ -148,8 +150,9 @@ public class EnterpriseApplicationUTest {
     @Test
     public void testRunningServer_withKeystore_shouldRejectNonIdempotentPlainHttpRequestsInsteadOfRedirecting()
             throws Exception {
-        int httpPort = freePort();
-        int httpsPort = freePort();
+        int[] ports = twoFreePorts();
+        int httpPort = ports[0];
+        int httpsPort = ports[1];
         startServer(httpPort, httpsPort);
 
         HttpURLConnection plain = (HttpURLConnection) new URL("http://localhost:" + httpPort + "/user/create")
@@ -232,9 +235,9 @@ public class EnterpriseApplicationUTest {
         return sslContext;
     }
 
-    private static int freePort() throws IOException {
-        try (ServerSocket socket = new ServerSocket(0)) {
-            return socket.getLocalPort();
+    private static int[] twoFreePorts() throws IOException {
+        try (ServerSocket first = new ServerSocket(0); ServerSocket second = new ServerSocket(0)) {
+            return new int[]{first.getLocalPort(), second.getLocalPort()};
         }
     }
 
