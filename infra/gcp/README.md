@@ -2261,11 +2261,13 @@ writes fenced; do not grant execution back to CI.
    credential, require IAP denial for a signed disposable client write
    outside the scope and a Cloud Armor HTTP 403 for a signed non-GET/HEAD
    request on that reader's exact allowed path. For each migrated employee
-   reader, exercise this with a signed `DELETE /employee/{id}` on an
-   allowlisted disposable fixture in staging and verify the priority-20
-   deny. Verify neither request
-   reached the app or changed any rows. Rehearse these same checks in
-   staging. If either check fails, restore the public write fence and
+   reader in staging, first verify a signed `GET /employee/{id}` returns
+   the allowed disposable fixture. Then require an IAP-generated HTTP 403
+   (`X-Goog-IAP-Generated-Response: true`) for a signed
+   `DELETE /employee/{id}/delete` on the same fixture: the delete handler
+   path is outside the reader's grant. Verify no denied request reached
+   the app or changed any rows. Rehearse these checks in staging. If any
+   check fails, restore the public write fence and
    follow the isolated-listener failure procedure below.
    Only after these checks pass, remove any remaining tags from
    `MAINTENANCE_REVISION`, let in-flight requests drain, delete it,
@@ -3360,9 +3362,11 @@ backend and stop if anyone other than the canary principal has access.
    priority-20 reader rule is still enforced on the DC API and that
    migrated readers have no unscoped grant there. With an empty map, expect
    no priority-20 reader rule. If migrating employee readers, rehearse the
-   signed employee DELETE denial on the routed staging DC API after
-   removing its temporary fence, using a reader scoped to an exact
-   `/employee/{id}` disposable fixture; require that fixture to remain intact.
+   signed `DELETE /employee/{id}/delete` on the routed staging DC API
+   after removing its temporary fence. First require a signed GET on that
+   reader's exact allowed `/employee/{id}` disposable fixture. Require an
+   IAP-generated HTTP 403 (`X-Goog-IAP-Generated-Response: true`) for the
+   DELETE, no matching request in the DC listener log, and an intact fixture.
 
 8. **Only after health and API traffic are on DC and the post-switch checks
    pass**, restore Cloud SQL connector enforcement in the separate

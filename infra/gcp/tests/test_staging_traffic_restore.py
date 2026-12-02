@@ -93,6 +93,17 @@ class CutoverReaderProbeTest(unittest.TestCase):
             with self.subTest(probe=probe):
                 self.assertLess(fence_removal, cutover.index(probe))
                 self.assertLess(cutover.index(probe), resume)
-        employee_probe = cutover.index("signed `DELETE /employee/{id}`")
+        employee_probe = cutover.index("`DELETE /employee/{id}/delete`")
         self.assertLess(fence_removal, employee_probe)
         self.assertLess(employee_probe, resume)
+
+    def test_dc_employee_delete_rehearsal_uses_a_scoped_reader_after_fence_removal(self):
+        readme = (Path(__file__).resolve().parents[1] / "README.md").read_text()
+        dc_checks = readme.split("`dc_failback.api_read_only = false`", 1)[1].split(
+            "**Only after health and API traffic are on DC", 1
+        )[0]
+        self.assertIn("If `primary_reader_iap_members` is nonempty", dc_checks)
+        self.assertIn("If migrating employee readers", dc_checks)
+        self.assertIn("`DELETE /employee/{id}/delete`", dc_checks)
+        self.assertIn("reader's exact allowed `/employee/{id}`", dc_checks)
+        self.assertIn("IAP-generated HTTP 403", dc_checks)
