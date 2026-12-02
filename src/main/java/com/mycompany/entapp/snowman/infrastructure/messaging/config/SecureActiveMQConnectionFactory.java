@@ -105,9 +105,18 @@ public class SecureActiveMQConnectionFactory extends ActiveMQSslConnectionFactor
         if (rawQuery == null) {
             return false;
         }
-        String query;
+        String query = rawQuery;
         try {
-            query = URLDecoder.decode(rawQuery, "UTF-8");
+            for (int i = 0; query.contains("%"); i++) {
+                String decoded = URLDecoder.decode(query, "UTF-8");
+                if (decoded.equals(query)) {
+                    break;
+                }
+                if (i == 4) {
+                    return true;
+                }
+                query = decoded;
+            }
         } catch (UnsupportedEncodingException | IllegalArgumentException e) {
             return true;
         }
