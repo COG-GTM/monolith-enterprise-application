@@ -53,14 +53,15 @@ backend web service.
    broker authentication, e.g. the `simpleAuthenticationPlugin` or JAAS).
 4. Export the credentials (they are not stored in the repository or the jar):
    ```
+   # read -rs prompts without echo, so the passwords stay out of shell history
    export SNOWMAN_DB_USERNAME=snowman_app
-   export SNOWMAN_DB_PASSWORD='<strong unique password>'
+   read -rs SNOWMAN_DB_PASSWORD && export SNOWMAN_DB_PASSWORD
    # optional, defaults to jdbc:mysql://localhost:3306/snowman?sslMode=REQUIRED
    # always set sslMode: REQUIRED encrypts, VERIFY_CA / VERIFY_IDENTITY also check the server certificate
    export SNOWMAN_DB_URL='jdbc:mysql://dbhost:3306/snowman?sslMode=VERIFY_IDENTITY'
 
    export SNOWMAN_JMS_USERNAME=snowman
-   export SNOWMAN_JMS_PASSWORD='<strong unique password>'
+   read -rs SNOWMAN_JMS_PASSWORD && export SNOWMAN_JMS_PASSWORD
    # optional, defaults to ssl://localhost:61617
    export SNOWMAN_JMS_BROKER_URL=ssl://brokerhost:61617
    ```
