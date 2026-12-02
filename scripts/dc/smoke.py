@@ -215,6 +215,15 @@ def check_unsigned_read_budget(assertion):
           "signed app-info and health stayed available, and all four unsigned read permits recovered", flush=True)
 
 
+def check_capacity_smoke_caps():
+    for name in ("CLIENT_SYSTEM_MAX_PROJECT_SLOTS_PER_CALLER", "CLIENT_MAX_LOOKUP_SLOTS_PER_CALLER"):
+        result = subprocess.run(
+            ["docker", "compose", "exec", "-T", "app", "sh", "-c",
+             '[ "$(printenv "$1")" = 0 ]', "capacity-smoke", name],
+        )
+        check(result.returncode == 0, f"Capacity smoke requires {name}=0 in the Compose app container")
+
+
 def check_project_enrichment_capacity(admitted_ids, overflow_id, assertion):
     overflow_path = f"/client/{overflow_id}"
     all_ids = [*admitted_ids, overflow_id]
@@ -445,6 +454,7 @@ def check_migrations():
 
 def main():
     wait_for_snowman()
+    check_capacity_smoke_caps()
     check_health()
     check_health("/health/")
     check_gtid_settings()

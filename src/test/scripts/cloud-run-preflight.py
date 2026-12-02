@@ -383,6 +383,27 @@ class CloudRunPreflightTest(unittest.TestCase):
             wait_for_snowman(revision)
         self.assertEqual(request.call_count, 2)
 
+    def test_capacity_smoke_requires_explicit_zero_caps_in_the_running_app(self):
+        root = Path(__file__).resolve().parents[3]
+        check_caps = runpy.run_path(str(root / "scripts/dc/smoke.py"))["check_capacity_smoke_caps"]
+        names = ("CLIENT_SYSTEM_MAX_PROJECT_SLOTS_PER_CALLER", "CLIENT_MAX_LOOKUP_SLOTS_PER_CALLER")
+        for overrides in ({}, {names[0]: None}, {names[1]: None}, {names[0]: "1"}, {names[1]: "1"}):
+            with self.subTest(overrides=overrides):
+                env = dict.fromkeys(names, "0") | overrides
+                run = subprocess.run
+
+                def compose_exec(command):
+                    self.assertEqual(command[:5], ["docker", "compose", "exec", "-T", "app"])
+                    return run(command[5:], env={key: value for key, value in env.items() if value is not None})
+
+                with patch("subprocess.run", side_effect=compose_exec) as mocked:
+                    if overrides:
+                        with self.assertRaisesRegex(AssertionError, next(iter(overrides)) + "=0"):
+                            check_caps()
+                    else:
+                        check_caps()
+                        self.assertEqual([call.args[0][-1] for call in mocked.call_args_list], list(names))
+
     def test_smoke_client_does_not_follow_redirects(self):
         root = Path(__file__).resolve().parents[3]
         request = runpy.run_path(str(root / "scripts/dc/smoke.py"))["request"]
