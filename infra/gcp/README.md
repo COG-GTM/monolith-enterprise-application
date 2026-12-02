@@ -569,8 +569,8 @@ follow redirects.
   `terraform apply -target=google_project_service.monitoring`.
   Verify the uptime check and
   IAP enforcement on other paths after DNS and the managed certificate are live.
-  The primary load-balancer API backend enables full request logging on
-  its first apply. Before that apply, verify that
+  The primary and pre-DNS load-balancer API backends enable full request
+  logging on their first apply. Before applying either, verify that
   `google_logging_project_exclusion.password_query_requests` is live on
   `_Default` and that equivalent exclusions are live on any custom or
   aggregated sink that can retain these entries. Apply that exclusion
@@ -1215,9 +1215,9 @@ Before the freeze, use that same pre-DNS verifier credential to send a
 bodyless POST and a HEAD on its allowed probe path, then a GET on an
 unlisted numeric fixture path. In staging and production require HTTP
 502 for each, with a matching Cloud Armor priority-10 denial and no
-matching Cloud Run request. Use the [priority-10 evidence and temporary
-pre-DNS logging procedure](#hand-off-the-cloud-run-api-fence) below,
-including the password-query exclusions and restoring logging to disabled.
+matching Cloud Run request. Use the [priority-10 evidence procedure](#hand-off-the-cloud-run-api-fence)
+below. Before probing, verify full pre-DNS request logging and the
+password-query exclusions on all applicable sinks.
 Do not freeze writes if any negative probe fails.
 Require the signed-in HTTP 200 with the expected authorized data after
 promotion and before DNS, as in step 5 below.
@@ -4401,16 +4401,14 @@ if a plan or live check does not match the step.
    A hostname still routed to DC cannot exercise the Cloud Run policy.
    For a primary-only return (`predns_hostname` is unset or the pre-DNS
    hostname has been retired), require only primary evidence and skip
-   all pre-DNS fence probes and logging enable/restore steps.
+   all pre-DNS fence probes.
    If pre-DNS is configured for the return, require evidence from both
    hosts. Before the pre-DNS probes, verify the password-query exclusions
    above cover the load balancer on all applicable sinks and keep routine
-   traffic paused. Temporarily enable full logging on the pre-DNS backend with
-   `gcloud compute backend-services update snowman-predns --global --project="$PROJECT_ID" --enable-logging --logging-sample-rate=1.0`
-   and describe the backend to verify it. After the probes, even if a
-   check fails, restore the Terraform setting with the same update
-   command using `--no-enable-logging` in place of both logging options,
-   and verify logging is disabled again before any further Terraform apply.
+   traffic paused. Describe the pre-DNS backend and require
+   `logConfig.enable = true` and `logConfig.sampleRate = 1.0`
+   before probing. Terraform keeps full request logging enabled for
+   the life of that backend.
    If any check fails, stop with routine writes and CI paused. Keep the
    return deny active through all shift and post-switch checks.
 

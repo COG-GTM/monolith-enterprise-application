@@ -4653,6 +4653,8 @@ run "route_primary_api_and_health_to_dc" {
       one(google_compute_region_network_endpoint_group.predns[0].cloud_run).service == google_cloud_run_v2_service.app.name &&
       google_compute_region_network_endpoint_group.predns[0].network_endpoint_type == "SERVERLESS" &&
       google_compute_backend_service.predns[0].security_policy == google_compute_security_policy.app["predns"].id &&
+      one(google_compute_backend_service.predns[0].log_config).enable &&
+      one(google_compute_backend_service.predns[0].log_config).sample_rate == 1 &&
       google_compute_backend_service.predns[0].security_policy != google_compute_backend_service.app.security_policy &&
       length(google_compute_backend_service_iam_member.predns_ci) == 0 &&
       toset([for grant in google_iap_web_backend_service_iam_member.predns : grant.member]) == var.predns_iap_access_members &&
@@ -6130,7 +6132,7 @@ run "allow_only_exact_predns_get_probes_after_promotion_without_cutover_fences" 
       ]) == output.predns_priority_10_expression &&
       output.predns_priority_10_expression == "request.method != 'GET' || !request.path.matches('^(/client/12|/user/34)$')"
     )
-    error_message = "Pre-DNS must deny writes, HEAD and off-path GET even without the cutover or return fences."
+    error_message = "Pre-DNS must log every request and deny writes, HEAD and off-path GET even without the cutover or return fences."
   }
 }
 
