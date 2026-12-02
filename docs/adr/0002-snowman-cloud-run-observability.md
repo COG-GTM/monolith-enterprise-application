@@ -262,7 +262,7 @@ Terraform. Use the [Liquibase job drift gate](../../infra/gcp/README.md#liquibas
 to verify the live job against the reviewed baseline before execution.
 The audit-log job-change policy is distinct from API alerts and stays
 unsnoozed during maintenance. With
-[#92 at `4ed3616`](https://github.com/COG-GTM/monolith-enterprise-application/commit/4ed3616),
+[#92 at `858b88d`](https://github.com/COG-GTM/monolith-enterprise-application/commit/858b88d),
 resume binds the execution to the approved publication via
 `liquibase_publication_run` (`run-ID/attempt`) and rejects unreviewed
 non-image drift, including environment, changelog file, volumes, and

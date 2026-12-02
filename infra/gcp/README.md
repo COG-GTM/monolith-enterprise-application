@@ -2898,7 +2898,7 @@ any intended Terraform configuration change. Never take a new baseline
 from the live job inside a release.
 
 Before enabling Liquibase releases, require
-[#92 at `4ed3616`](https://github.com/COG-GTM/monolith-enterprise-application/commit/4ed3616)
+[#92 at `858b88d`](https://github.com/COG-GTM/monolith-enterprise-application/commit/858b88d)
 to separate publishing
 from execution and replace its empty-command expectation with the
 [`liquibase-job.jq`](liquibase-job.jq) guard. The sequence is:
@@ -5912,7 +5912,7 @@ inspect the probe logs.
 Require job success: authenticated HTTPS `GET /health` returns HTTP 200,
 `status: UP`, and a `revision` equal to `EXPECTED_REVISION`. Use an app
 image that reports Cloud Run's `K_REVISION` in that response, as in #92
-at `4ed3616`; a status-only image cannot pass. `GET /app/info` returns HTTP 200 and the
+at `858b88d`; a status-only image cannot pass. `GET /app/info` returns HTTP 200 and the
 expected app-info JSON (integer `id` and string or null `version`), with
 no redirects. Also verify startup and
 Quartz initialization in revision-scoped logs. Use the freshness query
