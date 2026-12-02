@@ -36,7 +36,6 @@ public class ApplicationPropertiesUTest {
     @Test
     public void testDefaults_shouldUseTlsForDatabaseAndBroker() {
         assertTrue(resolver.getProperty("jdbc.url").contains("sslMode=REQUIRED"));
-        assertEquals("REQUIRED", resolver.getProperty("jdbc.sslMode"));
         assertTrue(resolver.getProperty("jms.brokerUrl").startsWith("ssl://"));
         assertEquals("false", resolver.getProperty("hibernate.show_sql"));
     }
@@ -57,11 +56,9 @@ public class ApplicationPropertiesUTest {
     @Test
     public void testConnectionSettings_shouldBeOverridableFromEnvironment() {
         environment.put("SNOWMAN_DB_URL", "jdbc:mysql://dbhost:3306/snowman?sslMode=VERIFY_IDENTITY");
-        environment.put("SNOWMAN_DB_SSL_MODE", "VERIFY_IDENTITY");
         environment.put("SNOWMAN_JMS_BROKER_URL", "ssl://brokerhost:61617");
 
         assertEquals("jdbc:mysql://dbhost:3306/snowman?sslMode=VERIFY_IDENTITY", resolver.getProperty("jdbc.url"));
-        assertEquals("VERIFY_IDENTITY", resolver.getProperty("jdbc.sslMode"));
         assertEquals("ssl://brokerhost:61617", resolver.getProperty("jms.brokerUrl"));
     }
 

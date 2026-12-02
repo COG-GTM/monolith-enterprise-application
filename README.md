@@ -56,9 +56,8 @@ backend web service.
    export SNOWMAN_DB_USERNAME=snowman_app
    export SNOWMAN_DB_PASSWORD='<strong unique password>'
    # optional, defaults to jdbc:mysql://localhost:3306/snowman?sslMode=REQUIRED
-   export SNOWMAN_DB_URL='jdbc:mysql://dbhost:3306/snowman?sslMode=REQUIRED'
-   # optional, defaults to REQUIRED; VERIFY_CA / VERIFY_IDENTITY also check the server certificate
-   export SNOWMAN_DB_SSL_MODE=VERIFY_IDENTITY
+   # always set sslMode: REQUIRED encrypts, VERIFY_CA / VERIFY_IDENTITY also check the server certificate
+   export SNOWMAN_DB_URL='jdbc:mysql://dbhost:3306/snowman?sslMode=VERIFY_IDENTITY'
 
    export SNOWMAN_JMS_USERNAME=snowman
    export SNOWMAN_JMS_PASSWORD='<strong unique password>'
@@ -151,8 +150,8 @@ To run, execute the maven liquibase plugin by...
 Liquibase uses the same `SNOWMAN_DB_URL` / `SNOWMAN_DB_USERNAME` / `SNOWMAN_DB_PASSWORD` environment
 variables as the application (or `-Dliquibase.url` / `-Dliquibase.username` / `-Dliquibase.password`), so
 migrations always target the database the application connects to. Without `SNOWMAN_DB_URL` it falls back
-to the URL in `src/main/resources/db/liquibase.properties`. Include `sslMode=REQUIRED` (or stricter) in
-`SNOWMAN_DB_URL` so migrations also run over TLS.
+to the URL in `src/main/resources/db/liquibase.properties`. Because the TLS mode lives in
+`SNOWMAN_DB_URL` (`sslMode=...`), migrations use the same TLS policy as the application.
 
 Running update patches:
 
