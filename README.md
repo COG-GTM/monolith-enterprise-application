@@ -450,8 +450,11 @@ and dates included) plus the `correlationId` attribute, and `pristine=true` for 
 confirmed publish or Snowman's own decoding in tests does not count. The last JMS consumer of a
 queue switches only once both of these hold: (1) every JMS send to that queue (Snowman's own `both`
 dual-publish included, which stops when Snowman runs `MESSAGING_PROVIDER=pubsub`) is stopped or
-bridged to the topic, and (2) the queue is empty on every broker serving it, or, once that last
-consumer has stopped reading JMS, its remaining messages are bridged to the topic. Bridging the backlog does not replace (1); a message left on the
+bridged to the topic, and (2) checked only after that last consumer has stopped reading JMS and
+no bridged send still copies to the live queue, the queue is empty on every broker serving it or
+its remaining messages are bridged to the topic. An empty-queue check made while the consumer still
+reads does not count: a send arriving after it could stay unread on the queue while the seek
+acknowledges its bridged copy. Bridging the backlog does not replace (1); a message left on the
 queue with no Pub/Sub copy is never read. While publishers send to both, each consumer's
 subscription also collects Pub/Sub copies of messages the consumer already processed over JMS, so
 when a consumer switches it first seeks its subscription to the time it stopped reading JMS
