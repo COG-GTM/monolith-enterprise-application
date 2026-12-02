@@ -64,8 +64,9 @@ backend web service.
    # optional, defaults to ssl://localhost:61617
    export SNOWMAN_JMS_BROKER_URL=ssl://brokerhost:61617
    ```
-   If the MySQL or broker certificate is not signed by a CA in the JVM trust store, pass
-   `-Djavax.net.ssl.trustStore=<path> -Djavax.net.ssl.trustStorePassword=<password>` to `java`.
+   If the MySQL or broker certificate is not signed by a CA in the JVM trust store, set
+   `JAVA_OPTS='-Djavax.net.ssl.trustStore=<path> -Djavax.net.ssl.trustStorePassword=<password>'`
+   (used by `run.sh`), and put the same flags in `MAVEN_OPTS` for Liquibase migrations.
 5. run `run.sh` script
 
 ### <a name="architecture"></a>Software Architecture
@@ -151,7 +152,8 @@ Liquibase uses the same `SNOWMAN_DB_URL` / `SNOWMAN_DB_USERNAME` / `SNOWMAN_DB_P
 variables as the application, so migrations always target the database the application connects to.
 Keep the password in the environment rather than on the command line (`-D` values are visible in process listings). Without `SNOWMAN_DB_URL` it falls back
 to the URL in `src/main/resources/db/liquibase.properties`. Because the TLS mode lives in
-`SNOWMAN_DB_URL` (`sslMode=...`), migrations use the same TLS policy as the application.
+`SNOWMAN_DB_URL` (`sslMode=...`), migrations use the same TLS policy as the application. Migrations run in Maven's JVM, so a private
+MySQL CA must be passed via `MAVEN_OPTS` (see the trust store note above).
 
 Running update patches:
 
