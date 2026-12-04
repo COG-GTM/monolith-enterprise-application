@@ -65,6 +65,7 @@ function delta(before, after) {
 }
 
 function renderAttempts() {
+  const openAttempts = new Set([...ui['attempt-list'].querySelectorAll('details[open]')].map(node => node.dataset.attempt));
   ui['attempt-count'].textContent = state.attempts.length;
   const filter = ui['attempt-filter'].value;
   const attempts = state.attempts.filter(attempt => filter === 'all'
@@ -78,11 +79,15 @@ function renderAttempts() {
     return `<article class="panel attempt"><div class="attempt-heading"><div><span class="small-label">${escape(attempt.target_id || 'EXPERIMENT')}</span><h3>${escape(attempt.title)}</h3></div><span class="phase">${escape(label(attempt.status))}</span></div>
       <div class="comparison"><div><span class="small-label">P95 · BEFORE → AFTER</span><p>${number(before.p95_ms, ' ms')} <span class="arrow">→</span> ${number(after.p95_ms, ' ms')}</p><span class="muted">${delta(before.p95_ms, after.p95_ms)}</span></div><div><span class="small-label">P99 · BEFORE → AFTER</span><p>${number(before.p99_ms, ' ms')} <span class="arrow">→</span> ${number(after.p99_ms, ' ms')}</p><span class="muted">${delta(before.p99_ms, after.p99_ms)}</span></div><div><span class="small-label">PRODUCTION CHECK</span><p class="production-status">${escape(label(production.status || 'pending'))}</p><span class="muted">${production.checked_at ? date(production.checked_at) : 'Not yet verified in production'}</span></div></div>
       <div class="attempt-notes"><p><strong>Cost / trade-off</strong> ${escape(attempt.tradeoff || 'Not documented yet.')}</p>${attempt.notes ? `<p><strong>Finding</strong> ${escape(attempt.notes)}</p>` : ''}${production.notes ? `<p><strong>Production</strong> ${escape(production.notes)}</p>` : ''}${production.p95_ms != null || production.p99_ms != null ? `<p><strong>Production latency</strong> p95 ${number(production.p95_ms, ' ms')} · p99 ${number(production.p99_ms, ' ms')}</p>` : ''}</div>
-      <div class="attempt-footer">${attempt.pr_url ? link(attempt.pr_url, 'Open pull request') : '<span class="muted">No pull request yet</span>'}<details><summary>Reproduce measurement</summary><pre>${escape(attempt.reproduction || 'Reproduction steps have not been recorded.')}</pre></details></div></article>`;
+      <div class="attempt-footer">${attempt.pr_url ? link(attempt.pr_url, 'Open pull request') : '<span class="muted">No pull request yet</span>'}<details data-attempt="${escape(attempt.id)}"${openAttempts.has(attempt.id) ? ' open' : ''}><summary>Reproduce measurement</summary><pre>${escape(attempt.reproduction || 'Reproduction steps have not been recorded.')}</pre></details></div></article>`;
   }).join('') : `<div class="panel empty compact"><h3>${state.attempts.length ? 'No fixes match this status' : 'Every experiment, including the ones we drop'}</h3><p>${state.attempts.length ? 'Choose another status to see more.' : 'Before / after measurements, trade-offs, pull requests and production checks will be tracked here.'}</p></div>`;
 }
 
 function render() {
+  const focused = document.activeElement;
+  const focusPath = focused?.dataset.path;
+  const focusAttempt = focused?.closest('details[data-attempt]')?.dataset.attempt;
+  const focusId = focused?.id;
   const measurement = state.measurement || {};
   ui.phase.textContent = label(state.phase);
   const updated = state.updated_at ? new Date(state.updated_at).getTime() : NaN;
@@ -102,6 +107,12 @@ function render() {
   renderRankings();
   renderAttempts();
   ui['activity-list'].innerHTML = [...state.activity].sort((a, b) => (Date.parse(b.at) || 0) - (Date.parse(a.at) || 0)).slice(0, 30).map(entry => `<li><time>${date(entry.at)}</time><span>${escape(entry.message)}</span></li>`).join('') || '<li class="muted">No activity recorded yet.</li>';
+  if (!focused?.isConnected) {
+    const target = focusPath ? [...ui['ranking-rows'].querySelectorAll('[data-path]')].find(node => node.dataset.path === focusPath)
+      : focusAttempt ? [...ui['attempt-list'].querySelectorAll('details')].find(node => node.dataset.attempt === focusAttempt)?.querySelector('summary')
+      : document.getElementById(focusId);
+    (target || ui.refresh).focus({ preventScroll: true });
+  }
 }
 
 async function refresh() {
