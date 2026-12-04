@@ -116,7 +116,7 @@ function render() {
     const target = focusPath ? [...ui['ranking-rows'].querySelectorAll('[data-path]')].find(node => node.dataset.path === focusPath)
       : focusAttempt ? [...ui['attempt-list'].querySelectorAll('details')].find(node => node.dataset.attempt === focusAttempt)?.querySelector('summary')
       : document.getElementById(focusId);
-    (target || ui.refresh).focus({ preventScroll: true });
+    (target || ui.main).focus({ preventScroll: true });
   }
 }
 
