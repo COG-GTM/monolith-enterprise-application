@@ -17,6 +17,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.io.IOException;
 import java.util.HashSet;
@@ -62,6 +63,7 @@ public class ClientServiceImpl implements ClientService {
         }
     }
 
+    @Transactional
     @Override
     public void createClient(Client client) throws SnowmanException {
 
@@ -74,6 +76,7 @@ public class ClientServiceImpl implements ClientService {
         clientRepository.createClient(client);
     }
 
+    @Transactional
     @Override
     public void updateClient(Client client) throws SnowmanException {
 
@@ -86,6 +89,7 @@ public class ClientServiceImpl implements ClientService {
         clientRepository.updateClient(client);
     }
 
+    @Transactional
     @Override
     public void deleteClient(int clientId) throws SnowmanException {
 
