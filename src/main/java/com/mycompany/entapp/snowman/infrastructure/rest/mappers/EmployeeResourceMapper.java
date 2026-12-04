@@ -19,7 +19,9 @@ public final class EmployeeResourceMapper {
         employeeResource.setEmployeeId(employee.getId());
         employeeResource.setFirstName(employee.getFirstname());
         employeeResource.setSecondName(employee.getSurname());
-        employeeResource.setRole(employee.getRole().getRole());
+        if (employee.getRole() != null) {
+            employeeResource.setRole(employee.getRole().getRole());
+        }
         return employeeResource;
     }
 
