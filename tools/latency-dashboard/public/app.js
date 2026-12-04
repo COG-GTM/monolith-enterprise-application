@@ -23,6 +23,7 @@ function link(url, label) {
 
 function number(value, suffix = '') {
   if (typeof value !== 'number' || !Number.isFinite(value)) return '—';
+  if (value > 0 && value < 0.01) return `${value.toExponential(1)}${suffix}`;
   const formatted = value.toLocaleString(undefined, { maximumFractionDigits: value < 10 ? 2 : 1 });
   return `${formatted}${suffix}`;
 }
