@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtemp, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { request } from 'node:http';
 import { dashboardServer } from './server.mjs';
 import { exposure, rankedRows, validateState } from './public/model.js';
 
@@ -42,6 +43,15 @@ test('API reads current state, rejects corruption, and never exposes arbitrary f
     await rm(folder, { recursive: true, force: true });
   });
   assert.equal((await fetch(`${base}/api/state`)).status, 503);
+  const malformedStatus = await new Promise((resolve, reject) => {
+    const call = request(`${base}/`, { path: 'http://[' }, response => {
+      response.resume();
+      resolve(response.statusCode);
+    });
+    call.on('error', reject);
+    call.end();
+  });
+  assert.equal(malformedStatus, 400);
   await writeFile(stateFile, JSON.stringify(initial));
   const response = await fetch(`${base}/api/state`);
   assert.equal(response.headers.get('cache-control'), 'no-store');

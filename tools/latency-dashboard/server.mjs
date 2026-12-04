@@ -28,7 +28,14 @@ export function dashboardServer({ stateFile = process.env.LATENCY_STATE_FILE || 
       response.end();
       return;
     }
-    const pathname = new URL(request.url, 'http://dashboard').pathname;
+    let pathname;
+    try {
+      pathname = new URL(request.url, 'http://dashboard').pathname;
+    } catch {
+      response.writeHead(400);
+      response.end('Invalid request URL');
+      return;
+    }
     try {
       if (pathname === '/api/state') {
         const file = await stat(stateFile);
