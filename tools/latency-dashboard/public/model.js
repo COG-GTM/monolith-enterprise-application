@@ -12,9 +12,14 @@ export function validateState(state) {
   const timestamps = [state.updated_at, state.measurement?.window_start, state.measurement?.window_end,
     ...state.activity.map(item => item.at), ...state.attempts.map(item => item.production_check?.checked_at)];
   for (const timestamp of timestamps) {
-    if (timestamp != null && (typeof timestamp !== 'string' || !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|[+-]\d\d:\d\d)$/.test(timestamp) || !Number.isFinite(Date.parse(timestamp)))) {
+    if (timestamp == null) continue;
+    const match = typeof timestamp === 'string' && /^(\d{4})-(\d\d)-(\d\d)T\d\d:\d\d(?::\d\d(?:\.\d+)?)?(?:Z|[+-]\d\d:?\d\d)$/.exec(timestamp);
+    if (!match || !Number.isFinite(Date.parse(timestamp))) {
       throw new Error('Timestamps must be ISO 8601 with a timezone');
     }
+    const [, year, month, day] = match.map(Number);
+    const days = [31, year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0) ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+    if (month < 1 || month > 12 || day < 1 || day > days[month - 1]) throw new Error('Invalid calendar date');
   }
   for (const row of state.rankings) {
     if (typeof row.id !== 'string' || typeof row.name !== 'string') throw new Error('Ranking needs id and name');
