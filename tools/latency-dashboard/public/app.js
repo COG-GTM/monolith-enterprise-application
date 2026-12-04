@@ -43,7 +43,7 @@ function renderRankings() {
   const rows = rankedRows(state.rankings, ui.search.value.trim(), ui.kind.value, ui.sort.value);
   ui['rank-count'].textContent = state.rankings.length;
   ui['ranking-rows'].innerHTML = rows.map((row, index) => `<tr${selected === row.id ? ' class="selected"' : ''}>
-    <td class="rank">${index + 1}</td><th scope="row"><button class="path-button" type="button" data-path="${escape(row.id)}" aria-expanded="${selected === row.id}">${escape(row.name)}</button><span class="path-type">${escape(label(row.kind || 'unclassified'))}</span></th>
+    <td class="rank">${(ui.sort.value === 'exposure' ? exposure(row) : row[ui.sort.value]) == null ? '—' : index + 1}</td><th scope="row"><button class="path-button" type="button" data-path="${escape(row.id)}" aria-expanded="${selected === row.id}">${escape(row.name)}</button><span class="path-type">${escape(label(row.kind || 'unclassified'))}</span></th>
     <td class="numeric">${number(row.traffic_per_minute)}</td><td class="numeric">${number(row.p95_ms, ' ms')}</td><td class="numeric">${number(row.p99_ms, ' ms')}</td><td class="numeric exposure">${number(exposure(row), ' s/min')}</td></tr>`).join('');
   ui['rank-empty'].hidden = rows.length > 0;
   if (!rows.length) {
