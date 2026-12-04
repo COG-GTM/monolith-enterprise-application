@@ -27,7 +27,7 @@
         <hibernate.core.version>5.4.24.Final</hibernate.core.version>
         <hibernate.entitymanager.version>5.4.24.Final</hibernate.entitymanager.version>
         <hibernate.c3po.version>5.4.24.Final</hibernate.c3po.version>
-        <c3p0.version>0.12.0</c3p0.version>
+        <c3p0.version>0.14.0</c3p0.version>
         <mchange.commons.version>0.6.0</mchange.commons.version>
         <protobuf.version>3.25.5</protobuf.version>
         <joda.time.version>2.9.9</joda.time.version>
