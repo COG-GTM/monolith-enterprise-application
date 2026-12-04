@@ -1,0 +1,45 @@
+export function validateState(state) {
+  if (!state || state.schema_version !== 1) throw new Error('Unsupported schema version');
+  for (const key of ['rankings', 'attempts', 'activity']) {
+    if (!Array.isArray(state[key]) || state[key].some(item => !item || typeof item !== 'object' || Array.isArray(item))) {
+      throw new Error(`${key} must contain objects`);
+    }
+  }
+  for (const row of state.rankings) {
+    if (typeof row.id !== 'string' || typeof row.name !== 'string') throw new Error('Ranking needs id and name');
+    for (const key of ['traffic_per_minute', 'p95_ms', 'p99_ms']) {
+      if (row[key] != null && (typeof row[key] !== 'number' || !Number.isFinite(row[key]) || row[key] < 0)) {
+        throw new Error(`${key} must be a nonnegative number or null`);
+      }
+    }
+  }
+  for (const attempt of state.attempts) {
+    if (typeof attempt.id !== 'string' || typeof attempt.title !== 'string') throw new Error('Attempt needs id and title');
+    for (const sample of [attempt.before, attempt.after, attempt.production_check]) {
+      if (sample == null) continue;
+      if (typeof sample !== 'object' || Array.isArray(sample)) throw new Error('Invalid measurement');
+      for (const key of ['p95_ms', 'p99_ms']) {
+        if (sample[key] != null && (typeof sample[key] !== 'number' || !Number.isFinite(sample[key]) || sample[key] < 0)) {
+          throw new Error('Invalid attempt latency');
+        }
+      }
+    }
+  }
+  return state;
+}
+
+export function exposure(row) {
+  if (![row.traffic_per_minute, row.p95_ms, row.p99_ms].every(value => typeof value === 'number' && Number.isFinite(value) && value >= 0)) return null;
+  return row.traffic_per_minute * (row.p95_ms + row.p99_ms) / 2 / 1000;
+}
+
+export function rankedRows(rows, query = '', kind = 'all', sort = 'exposure') {
+  return rows.filter(row => (kind === 'all' || row.kind === kind) && row.name.toLowerCase().includes(query.toLowerCase()))
+    .sort((a, b) => {
+      const left = sort === 'exposure' ? exposure(a) : a[sort];
+      const right = sort === 'exposure' ? exposure(b) : b[sort];
+      if (left == null) return right == null ? a.name.localeCompare(b.name) : 1;
+      if (right == null) return -1;
+      return right - left || a.name.localeCompare(b.name);
+    });
+}
