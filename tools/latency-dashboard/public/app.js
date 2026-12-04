@@ -44,9 +44,9 @@ function label(value) {
 function renderRankings() {
   const hasExposure = state.rankings.some(row => exposure(row) != null);
   if (!sortChosen) ui.sort.value = !hasExposure && state.rankings.some(row => row.p95_ms != null) ? 'p95_ms' : 'exposure';
-  ui['ranking-method'].textContent = !hasExposure && state.rankings.length
-    ? 'Traffic unavailable · latency-only comparison'
-    : 'Traffic-weighted tail latency available';
+  ui['ranking-method'].textContent = !state.rankings.length ? 'Waiting for measurements'
+    : hasExposure ? 'Traffic-weighted tail latency available'
+    : 'Weighted score unavailable · latency-only comparison';
   const rows = rankedRows(state.rankings, ui.search.value.trim(), ui.kind.value, ui.sort.value);
   ui['rank-count'].textContent = state.rankings.length;
   ui['ranking-rows'].innerHTML = rows.map((row, index) => `<tr${selected === row.id ? ' class="selected"' : ''}>
