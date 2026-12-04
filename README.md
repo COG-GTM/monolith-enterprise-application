@@ -43,13 +43,13 @@ backend web service.
 
 ### <a name="prerequisites"></a>Pre - Requisites
 
-- Java JDK 7
+- Java JDK 8
 - Maven
 - MySQL
  
  
 1. Start up MySQL Server 
-2. run `run.sh` script
+2. run `java -jar target/Snowman.jar` (see [Build, Run and Test](#build-run-test))
 
 ### <a name="build-run-test"></a>Build, Run and Test
 
@@ -60,6 +60,7 @@ backend web service.
 - MySQL 8.0 on `localhost:3306` with database `snowman` and user `username` / `password`
   (see `src/main/resources/application.properties` and `src/main/resources/db/liquibase.properties`).
   On Linux, start MySQL with `lower_case_table_names=1`: Hibernate uses capitalised table names such as `Client`.
+  MySQL only accepts this setting on a fresh data directory, so set it when the server is first initialised.
 - An ActiveMQ broker on `tcp://localhost:61616` (`jms.brokerUrl`)
 
 #### Setup
@@ -67,8 +68,14 @@ backend web service.
 Start MySQL and ActiveMQ, for example with Docker:
 
 ```
-docker run -d --name snowman-mysql -p 3306:3306 -e MYSQL_ROOT_PASSWORD=root -e MYSQL_DATABASE=snowman -e MYSQL_USER=username -e MYSQL_PASSWORD=password mysql:8.0 --lower-case-table-names=1
-docker run -d --name snowman-activemq -p 61616:61616 apache/activemq-classic:5.18.6
+docker run -d --name snowman-mysql -p 127.0.0.1:3306:3306 -e MYSQL_ROOT_PASSWORD=root -e MYSQL_DATABASE=snowman -e MYSQL_USER=username -e MYSQL_PASSWORD=password mysql:8.0 --lower-case-table-names=1
+docker run -d --name snowman-activemq -p 127.0.0.1:61616:61616 apache/activemq-classic:5.18.7
+```
+
+The ports are bound to localhost only. Wait until MySQL accepts TCP connections before running Liquibase:
+
+```
+until docker exec snowman-mysql mysql -h127.0.0.1 -uusername -ppassword -e 'select 1' snowman >/dev/null 2>&1; do sleep 2; done
 ```
 
 Several versions in `pom.xml` are open ranges (for example `spring.version` is `[4.3.18,)`). They now resolve to
