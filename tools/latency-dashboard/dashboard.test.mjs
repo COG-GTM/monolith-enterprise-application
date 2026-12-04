@@ -31,6 +31,8 @@ test('schema rejects unsupported versions and invalid measurements but accepts m
   assert.doesNotThrow(() => validateState({ ...initial, rankings: [{ id: 'a', name: 'a', p95_ms: null }] }));
   assert.throws(() => validateState({ ...initial, rankings: [{ id: 'a', name: 'one' }, { id: 'a', name: 'two' }] }));
   assert.throws(() => validateState({ ...initial, attempts: [{ id: 'a', title: 'one' }, { id: 'a', title: 'two' }] }));
+  assert.throws(() => validateState({ ...initial, updated_at: '2026-12-04T13:00:00' }));
+  assert.doesNotThrow(() => validateState({ ...initial, updated_at: '2026-12-04T13:00:00+00:00' }));
 });
 
 test('API reads current state, rejects corruption, and never exposes arbitrary files or writes', async t => {

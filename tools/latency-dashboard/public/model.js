@@ -9,6 +9,13 @@ export function validateState(state) {
     const ids = state[key].map(item => item.id);
     if (new Set(ids).size !== ids.length) throw new Error(`Duplicate ${key} ids`);
   }
+  const timestamps = [state.updated_at, state.measurement?.window_start, state.measurement?.window_end,
+    ...state.activity.map(item => item.at), ...state.attempts.map(item => item.production_check?.checked_at)];
+  for (const timestamp of timestamps) {
+    if (timestamp != null && (typeof timestamp !== 'string' || !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|[+-]\d\d:\d\d)$/.test(timestamp) || !Number.isFinite(Date.parse(timestamp)))) {
+      throw new Error('Timestamps must be ISO 8601 with a timezone');
+    }
+  }
   for (const row of state.rankings) {
     if (typeof row.id !== 'string' || typeof row.name !== 'string') throw new Error('Ranking needs id and name');
     for (const key of ['traffic_per_minute', 'p95_ms', 'p99_ms']) {
