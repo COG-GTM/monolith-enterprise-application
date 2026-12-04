@@ -16,7 +16,7 @@ public class ClientCacheAdapter implements ClientCachePort {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(ClientCacheAdapter.class);
 
-    @CacheEvict(value = "clientFindCache", allEntries = true)
+    @CacheEvict(value = {"clientFindCache", "clientSystemProjectsCache"}, allEntries = true)
     @Override
     public void refreshCache() {
         LOGGER.info("Executing clearing Client Cache operation");

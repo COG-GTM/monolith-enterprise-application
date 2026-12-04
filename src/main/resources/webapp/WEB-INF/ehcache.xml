@@ -9,4 +9,11 @@
         <heap unit="entries">10000</heap>
     </cache>
 
+    <cache alias="clientSystemProjectsCache">
+        <expiry>
+            <ttl unit="seconds">600</ttl>
+        </expiry>
+        <heap unit="entries">10000</heap>
+    </cache>
+
 </config>

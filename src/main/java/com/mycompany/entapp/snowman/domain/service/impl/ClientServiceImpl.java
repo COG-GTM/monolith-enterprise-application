@@ -12,14 +12,12 @@ import com.mycompany.entapp.snowman.domain.model.Client;
 import com.mycompany.entapp.snowman.domain.model.Project;
 import com.mycompany.entapp.snowman.domain.repository.ClientRepository;
 import com.mycompany.entapp.snowman.domain.service.ClientService;
+import com.mycompany.entapp.snowman.infrastructure.clientsystem.ClientSystemPort;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.http.HttpStatus;
-import org.springframework.http.ResponseEntity;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
-import org.springframework.web.client.RestTemplate;
 
 import java.io.IOException;
 import java.util.HashSet;
@@ -31,11 +29,8 @@ public class ClientServiceImpl implements ClientService {
 
     private static final Logger LOG = LoggerFactory.getLogger(ClientServiceImpl.class);
 
-    private static final int MAX_RETRIES = 3;
-    private static final String URI = "http://localhost:8080/client-system/client/{clientId}/projects";
-
     @Autowired
-    private RestTemplate restTemplate;
+    private ClientSystemPort clientSystemPort;
 
     @Autowired
     private ClientRepository clientRepository;
@@ -52,21 +47,7 @@ public class ClientServiceImpl implements ClientService {
 
         if (client.getProjects().isEmpty()) {
             // call Client System REST endpoint to get its project data.
-
-            ResponseEntity<String> response = makeRequest(clientId);
-
-            // retry
-            int retryCount = 0;
-            while(response.getStatusCode() != HttpStatus.OK) {
-                if (retryCount > MAX_RETRIES) {
-                    break;
-                }
-
-                response = makeRequest(clientId);
-                retryCount++;
-            }
-
-            processResponse(response.getBody(), client);
+            processResponse(clientSystemPort.getClientProjects(clientId), client);
         }
 
         return client;
@@ -82,10 +63,6 @@ public class ClientServiceImpl implements ClientService {
         } catch (IOException e) {
            LOG.error("{}", e);
         }
-    }
-
-    private ResponseEntity<String> makeRequest(int clientId) {
-        return restTemplate.getForEntity(URI, String.class, clientId);
     }
 
     @Override

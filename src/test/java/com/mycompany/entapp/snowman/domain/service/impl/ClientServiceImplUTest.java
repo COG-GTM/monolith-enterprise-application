@@ -9,6 +9,8 @@ import com.mycompany.entapp.snowman.domain.exception.SnowmanException;
 import com.mycompany.entapp.snowman.domain.model.Client;
 import com.mycompany.entapp.snowman.domain.model.Project;
 import com.mycompany.entapp.snowman.domain.repository.ClientRepository;
+import com.mycompany.entapp.snowman.infrastructure.clientsystem.ClientSystemPort;
+import org.junit.Before;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.mockito.InjectMocks;
@@ -27,8 +29,16 @@ public class ClientServiceImplUTest {
     @Mock
     private ClientRepository clientRepository;
 
+    @Mock
+    private ClientSystemPort clientSystemPort;
+
     @InjectMocks
     private ClientServiceImpl classUnderTest = new ClientServiceImpl();
+
+    @Before
+    public void setUp() {
+        Mockito.when(clientSystemPort.getClientProjects(Mockito.anyInt())).thenReturn("{}");
+    }
 
     @Test
     public void testGetClient() throws Exception {
@@ -43,6 +53,28 @@ public class ClientServiceImplUTest {
         assertTrue(actualClient != null);
         assertEquals(client, actualClient);
         Mockito.verify(clientRepository, times(1)).getClient(clientId);
+    }
+
+    @Test
+    public void testGetClient_fetchesClientSystemProjects_whenClientHasNoProjects() throws Exception {
+        int clientId = 1;
+        Mockito.when(clientRepository.getClient(clientId)).thenReturn(getClient());
+
+        classUnderTest.getClient(clientId);
+
+        Mockito.verify(clientSystemPort, times(1)).getClientProjects(clientId);
+    }
+
+    @Test
+    public void testGetClient_skipsClientSystem_whenClientHasProjects() throws Exception {
+        int clientId = 1;
+        Client client = getClient();
+        client.setProjects(Collections.singleton(new Project()));
+        Mockito.when(clientRepository.getClient(clientId)).thenReturn(client);
+
+        classUnderTest.getClient(clientId);
+
+        Mockito.verifyZeroInteractions(clientSystemPort);
     }
 
     @Test
