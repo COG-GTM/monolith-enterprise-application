@@ -6,6 +6,7 @@
 
 - [Preamble](#preamble)
 - [Pre-requisites](#prerequisites)
+- [Build, Run and Test](#build-run-test)
 - [Software Architecture](#architecture)
 - [Database Design](#db-design)
 - [Data Access](#data-access)
@@ -42,13 +43,79 @@ backend web service.
 
 ### <a name="prerequisites"></a>Pre - Requisites
 
-- Java JDK 7
+- Java JDK 8
 - Maven
 - MySQL
  
  
 1. Start up MySQL Server 
-2. run `run.sh` script
+2. run `java -jar target/Snowman.jar` (see [Build, Run and Test](#build-run-test))
+
+### <a name="build-run-test"></a>Build, Run and Test
+
+#### Prerequisites
+
+- JDK 8 (verified with OpenJDK 8 and Maven 3.9)
+- Maven 3
+- MySQL 8.0 on `localhost:3306` with database `snowman` and user `username` / `password`
+  (see `src/main/resources/application.properties` and `src/main/resources/db/liquibase.properties`).
+  On Linux, start MySQL with `lower_case_table_names=1`: Hibernate uses capitalised table names such as `Client`.
+  MySQL only accepts this setting on a fresh data directory, so set it when the server is first initialised.
+- An ActiveMQ broker on `tcp://localhost:61616` (`jms.brokerUrl`)
+
+#### Setup
+
+Start MySQL and ActiveMQ, for example with Docker:
+
+```
+docker run -d --name snowman-mysql -p 127.0.0.1:3306:3306 -e MYSQL_ROOT_PASSWORD=root -e MYSQL_DATABASE=snowman -e MYSQL_USER=username -e MYSQL_PASSWORD=password mysql:8.0 --lower-case-table-names=1
+docker run -d --name snowman-activemq -p 127.0.0.1:61616:61616 apache/activemq-classic:5.18.7
+```
+
+The ports are bound to localhost only. Wait until MySQL accepts TCP connections before running Liquibase:
+
+```
+until docker exec snowman-mysql mysql -h127.0.0.1 -uusername -ppassword -e 'select 1' snowman >/dev/null 2>&1; do sleep 2; done
+```
+
+Several versions in `pom.xml` are open ranges (for example `spring.version` is `[4.3.18,)`). They now resolve to
+Spring 7 / Jetty 12, which this code does not compile against. Until the versions are pinned, pass the last compatible
+versions on the command line, as every command below does.
+
+Create the schema with Liquibase:
+
+```
+mvn liquibase:update -Dspring.version=4.3.30.RELEASE -Djetty.version=9.4.58.v20250814 -Djackson.databind.version=2.12.7.2
+```
+
+#### Build
+
+```
+mvn clean package -DskipTests -Dliquibase.should.run=false -Dspring.version=4.3.30.RELEASE -Djetty.version=9.4.58.v20250814 -Djackson.databind.version=2.12.7.2
+```
+
+This produces the uber jar `target/Snowman.jar`. `-Dliquibase.should.run=false` skips the Liquibase update that is
+bound to the build; leave it out to migrate the database as part of the build (MySQL must be running).
+
+#### Run
+
+```
+java -jar target/Snowman.jar
+```
+
+Embedded Jetty listens on port 8090 (override with `-Dport=<port>`). Note that `run.sh` starts the thin jar
+`enterprise-application-1.0-SNAPSHOT.jar`, which does not contain the dependencies; use `Snowman.jar`.
+
+Known issue: Jetty starts, but the Spring context currently fails Hibernate schema validation against the Liquibase
+schema (`missing table [hibernate_sequence]`), so the endpoints answer `503`.
+
+#### Test
+
+```
+mvn test -Dliquibase.should.run=false -Dspring.version=4.3.30.RELEASE -Djetty.version=9.4.58.v20250814 -Djackson.databind.version=2.12.7.2
+```
+
+The unit tests need no database or broker. 56 tests run; 16 of them currently fail (4 failures, 12 errors).
 
 ### <a name="architecture"></a>Software Architecture
 
