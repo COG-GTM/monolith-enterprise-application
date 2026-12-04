@@ -84,6 +84,12 @@ function renderAttempts() {
   }).join('') : `<div class="panel empty compact"><h3>${state.attempts.length ? 'No fixes match this status' : 'Every experiment, including the ones we drop'}</h3><p>${state.attempts.length ? 'Choose another status to see more.' : 'Before / after measurements, trade-offs, pull requests and production checks will be tracked here.'}</p></div>`;
 }
 
+function updateFreshness() {
+  const updated = state?.updated_at ? new Date(state.updated_at).getTime() : NaN;
+  const stale = Number.isFinite(updated) && Date.now() - updated > 24 * 60 * 60 * 1000;
+  ui.updated.textContent = `Data updated ${date(state?.updated_at)}${stale ? ' · more than 24h old' : ''}`;
+}
+
 function render() {
   const focused = document.activeElement;
   const focusPath = focused?.dataset.path;
@@ -91,9 +97,7 @@ function render() {
   const focusId = focused?.id;
   const measurement = state.measurement || {};
   ui.phase.textContent = label(state.phase);
-  const updated = state.updated_at ? new Date(state.updated_at).getTime() : NaN;
-  const stale = Number.isFinite(updated) && Date.now() - updated > 24 * 60 * 60 * 1000;
-  ui.updated.textContent = `Data updated ${date(state.updated_at)}${stale ? ' · more than 24h old' : ''}`;
+  updateFreshness();
   ui.summary.textContent = state.summary || 'Follow the latest measurements and optimization experiments.';
   const trafficKnown = state.rankings.filter(row => typeof row.traffic_per_minute === 'number');
   const cards = [
@@ -131,6 +135,7 @@ async function refresh() {
     ui.error.hidden = true;
     ui['last-read'].textContent = `Last read ${date(result.read_at)}`;
   } catch (error) {
+    if (state) updateFreshness();
     ui.error.textContent = `${error.message}. ${state ? 'Showing the last successfully loaded data.' : 'Refresh to try again.'}`;
     ui.error.hidden = false;
     if (!state) {
@@ -164,5 +169,6 @@ ui['path-detail'].addEventListener('click', event => {
   [...ui['ranking-rows'].querySelectorAll('[data-path]')].find(node => node.dataset.path === previous)?.focus();
 });
 setInterval(() => { if (ui['auto-refresh'].checked && !document.hidden) refresh(); }, 15000);
+setInterval(() => { if (state) updateFreshness(); }, 60000);
 document.addEventListener('visibilitychange', () => { if (!document.hidden && ui['auto-refresh'].checked) refresh(); });
 refresh();
