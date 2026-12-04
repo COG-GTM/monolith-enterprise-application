@@ -8,13 +8,16 @@ package com.mycompany.entapp.snowman.domain.repository.impl;
 import com.mycompany.entapp.snowman.domain.model.Client;
 import com.mycompany.entapp.snowman.domain.repository.ClientRepository;
 import com.mycompany.entapp.snowman.infrastructure.db.dao.ClientDao;
+import org.hibernate.Hibernate;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.cache.annotation.CacheEvict;
 import org.springframework.cache.annotation.CachePut;
 import org.springframework.cache.annotation.Cacheable;
 import org.springframework.stereotype.Component;
+import org.springframework.transaction.annotation.Transactional;
 
 @Component
+@Transactional
 public class ClientRepositoryImpl implements ClientRepository {
 
     @Autowired
@@ -23,7 +26,11 @@ public class ClientRepositoryImpl implements ClientRepository {
     @Cacheable(value = "clientFindCache", key = "#clientId")
     @Override
     public Client getClient(int clientId){
-        return clientDao.getClient(clientId);
+        Client client = clientDao.getClient(clientId);
+        if (client != null) {
+            Hibernate.initialize(client.getProjects());
+        }
+        return client;
     }
 
     @Override

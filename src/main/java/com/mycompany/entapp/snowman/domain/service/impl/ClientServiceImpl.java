@@ -24,7 +24,6 @@ import java.util.HashSet;
 import java.util.Set;
 
 @Service
-@Transactional
 public class ClientServiceImpl implements ClientService {
 
     private static final Logger LOG = LoggerFactory.getLogger(ClientServiceImpl.class);
@@ -64,6 +63,7 @@ public class ClientServiceImpl implements ClientService {
         }
     }
 
+    @Transactional
     @Override
     public void createClient(Client client) throws SnowmanException {
 
@@ -76,6 +76,7 @@ public class ClientServiceImpl implements ClientService {
         clientRepository.createClient(client);
     }
 
+    @Transactional
     @Override
     public void updateClient(Client client) throws SnowmanException {
 
@@ -88,6 +89,7 @@ public class ClientServiceImpl implements ClientService {
         clientRepository.updateClient(client);
     }
 
+    @Transactional
     @Override
     public void deleteClient(int clientId) throws SnowmanException {
 
