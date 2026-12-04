@@ -4,6 +4,7 @@ const ui = Object.fromEntries([...document.querySelectorAll('[id]')].map(node =>
 let state;
 let selected;
 let refreshing = false;
+let sortChosen = false;
 const activeStatuses = new Set(['investigating', 'benchmarking', 'in_progress', 'in_review', 'proposed', 'measured']);
 const shippedStatuses = new Set(['shipped', 'merged']);
 
@@ -41,6 +42,11 @@ function label(value) {
 }
 
 function renderRankings() {
+  const hasExposure = state.rankings.some(row => exposure(row) != null);
+  if (!sortChosen) ui.sort.value = !hasExposure && state.rankings.some(row => row.p95_ms != null) ? 'p95_ms' : 'exposure';
+  ui['ranking-method'].textContent = !hasExposure && state.rankings.length
+    ? 'Traffic unavailable · latency-only comparison'
+    : 'Traffic-weighted tail latency available';
   const rows = rankedRows(state.rankings, ui.search.value.trim(), ui.kind.value, ui.sort.value);
   ui['rank-count'].textContent = state.rankings.length;
   ui['ranking-rows'].innerHTML = rows.map((row, index) => `<tr${selected === row.id ? ' class="selected"' : ''}>
@@ -150,6 +156,7 @@ async function refresh() {
 }
 
 ui.refresh.addEventListener('click', refresh);
+ui.sort.addEventListener('input', () => { sortChosen = true; });
 for (const control of [ui.search, ui.kind, ui.sort]) {
   control.addEventListener('input', () => { if (state) renderRankings(); });
 }

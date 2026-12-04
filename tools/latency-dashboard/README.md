@@ -60,6 +60,8 @@ Unknown fields are accepted for forward-compatible additions. Arrays are require
 
 The queue sorts by `traffic_per_minute × (p95_ms + p99_ms) / 2 / 1000`, displayed as **tail exposure (s/min)**. This is a prioritization proxy, **not** an estimate of aggregate observed waiting time. Missing input leaves exposure unknown and sorted last. Traffic-zero paths have exposure zero. Source ranking methods and limitations remain visible in Measurement context. Filters and alternate p95/p99/traffic sorts do not mutate the source data.
 
+When all traffic-weighted exposures are unknown but measured p95 values exist, the initial view uses p95 instead and labels the comparison as latency-only. Choosing a sort explicitly preserves that choice across refreshes; unknown traffic is never invented to make a ranking possible.
+
 ### `attempts[]`
 
 | Field | Meaning |
