@@ -15,6 +15,7 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.web.client.HttpServerErrorException;
 import org.springframework.web.client.ResourceAccessException;
 import org.springframework.web.client.RestClientException;
+import org.springframework.web.client.UnknownHttpStatusCodeException;
 import org.springframework.web.client.RestTemplate;
 
 import java.net.SocketTimeoutException;
@@ -75,6 +76,14 @@ public class ClientSystemAdapterUTest {
     public void testGetClientProjectsStillPropagatesHttpErrors() {
         when(restTemplate.getForEntity(anyString(), eq(String.class), eq(7)))
             .thenThrow(new HttpServerErrorException(HttpStatus.INTERNAL_SERVER_ERROR));
+
+        clientSystemAdapter.getClientProjects(7);
+    }
+
+    @Test(expected = UnknownHttpStatusCodeException.class)
+    public void testGetClientProjectsStillPropagatesUnknownHttpStatus() {
+        when(restTemplate.getForEntity(anyString(), eq(String.class), eq(7)))
+            .thenThrow(new UnknownHttpStatusCodeException(599, "", null, null, null));
 
         clientSystemAdapter.getClientProjects(7);
     }

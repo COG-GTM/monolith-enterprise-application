@@ -13,8 +13,8 @@ import org.springframework.cache.annotation.Cacheable;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.stereotype.Component;
-import org.springframework.web.client.HttpStatusCodeException;
 import org.springframework.web.client.RestClientException;
+import org.springframework.web.client.RestClientResponseException;
 import org.springframework.web.client.RestTemplate;
 
 @Component
@@ -44,7 +44,7 @@ public class ClientSystemAdapter implements ClientSystemPort {
             }
 
             return response.getStatusCode() == HttpStatus.OK ? response.getBody() : null;
-        } catch (HttpStatusCodeException e) {
+        } catch (RestClientResponseException e) {
             throw e;
         } catch (RestClientException e) {
             LOG.warn("Client system unreachable or timed out for client {}: {}", clientId, e.getMessage());
