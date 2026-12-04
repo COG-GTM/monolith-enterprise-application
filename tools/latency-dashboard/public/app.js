@@ -131,6 +131,7 @@ function render() {
 async function refresh() {
   if (refreshing) return;
   refreshing = true;
+  const restoreRefreshFocus = document.activeElement === ui.refresh;
   ui.refresh.disabled = true;
   ui.refresh.textContent = '↻ Refreshing…';
   try {
@@ -154,6 +155,9 @@ async function refresh() {
     refreshing = false;
     ui.refresh.disabled = false;
     ui.refresh.textContent = '↻ Refresh data';
+    if (restoreRefreshFocus && (document.activeElement === document.body || document.activeElement === ui.main)) {
+      ui.refresh.focus({ preventScroll: true });
+    }
   }
 }
 
