@@ -68,6 +68,10 @@ test('API reads current state, rejects corruption, and never exposes arbitrary f
   await writeFile(stateFile, '{invalid json');
   assert.equal((await fetch(`${base}/api/state`)).status, 503);
   assert.equal((await fetch(`${base}/server.mjs`)).status, 404);
+  await writeFile(stateFile, JSON.stringify({ ...initial, summary: 'x'.repeat(5 * 1024 * 1024) }));
+  assert.equal((await fetch(`${base}/api/state`)).status, 503);
+  await writeFile(stateFile, JSON.stringify(initial));
+  assert.equal((await fetch(`${base}/api/state`)).status, 200);
   assert.equal((await fetch(`${base}/api/state`, { method: 'POST', body: '{}' })).status, 405);
   const page = await fetch(base);
   assert.equal(page.status, 200);

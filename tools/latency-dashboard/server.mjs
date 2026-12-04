@@ -1,5 +1,6 @@
 import { createServer } from 'node:http';
-import { readFile, stat } from 'node:fs/promises';
+import { readFile } from 'node:fs/promises';
+import { createReadStream } from 'node:fs';
 import { homedir } from 'node:os';
 import { resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -38,9 +39,14 @@ export function dashboardServer({ stateFile = process.env.LATENCY_STATE_FILE || 
     }
     try {
       if (pathname === '/api/state') {
-        const file = await stat(stateFile);
-        if (file.size > 5 * 1024 * 1024) throw new Error('State exceeds 5 MiB');
-        const state = JSON.parse(await readFile(stateFile, 'utf8'));
+        const chunks = [];
+        let size = 0;
+        for await (const chunk of createReadStream(stateFile)) {
+          size += chunk.length;
+          if (size > 5 * 1024 * 1024) throw new Error('State exceeds 5 MiB');
+          chunks.push(chunk);
+        }
+        const state = JSON.parse(Buffer.concat(chunks).toString('utf8'));
         validateState(state);
         response.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
         response.end(request.method === 'HEAD' ? undefined : JSON.stringify({ state, read_at: new Date().toISOString() }));
