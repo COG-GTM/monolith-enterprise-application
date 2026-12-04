@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="theme-color" content="#317cff">
+  <meta name="description" content="Follow measured latency priorities, experiments, pull requests and production verification for the monolith.">
+  <title>Monolith latency · Workbench</title>
+  <link rel="icon" href="/icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="/icon-192.png">
+  <link rel="manifest" href="/manifest.webmanifest" crossorigin="use-credentials">
+  <link rel="stylesheet" href="/styles.css">
+  <script type="module" src="/app.js"></script>
+</head>
+<body>
+  <a class="skip" href="#main">Skip to dashboard</a>
+  <aside class="sidebar">
+    <a class="brand" href="#overview"><img src="/icon.svg" alt="" width="32" height="32"><span>Latency<span class="brand-sub">ENGINEERING WORKBENCH</span></span></a>
+    <p class="nav-label">MONOLITH</p>
+    <nav aria-label="Dashboard sections">
+      <a href="#overview">Overview <span>01</span></a>
+      <a href="#rankings">Priority queue <span>02</span></a>
+      <a href="#attempts">Fix tracker <span>03</span></a>
+      <a href="#activity">Activity <span>04</span></a>
+    </nav>
+    <div class="sidebar-bottom"><span class="small-label">PRINCIPLE</span><p>Measure the wait.<br>Fix what matters.<br>Verify in production.</p><a href="https://github.com/COG-GTM/monolith-enterprise-application" target="_blank" rel="noopener noreferrer">View repository ↗</a></div>
+  </aside>
+  <div class="workspace">
+    <header class="topbar"><span>COG-GTM <span class="slash">/</span> monolith-enterprise-application</span><a href="https://devin-gtm.devinenterprise.com/sessions/29043343cc9a4ab9a1eb07a096a629fa" target="_blank" rel="noopener noreferrer">Request changes ↗</a></header>
+    <main id="main" tabindex="-1">
+      <section id="overview" class="overview" aria-labelledby="page-title">
+        <div class="heading-row"><div><p class="eyebrow">PERFORMANCE / CONTINUOUS OPTIMIZATION</p><h1 id="page-title">Make waiting visible.</h1><p class="subtitle">A measured view of the monolith’s slow paths and the work to improve them.</p></div><button id="refresh" class="primary" type="button">↻ Refresh data</button></div>
+        <div class="sync-row"><span id="phase" class="phase">Connecting</span><span id="updated">No data loaded</span><label class="auto"><input id="auto-refresh" type="checkbox" checked> Auto-refresh · 15s</label></div>
+        <div id="error" class="error" role="alert" hidden></div>
+        <div id="summary" class="summary" aria-live="polite">Reading the shared investigation state…</div>
+        <div id="metrics" class="metrics"></div>
+        <details class="source"><summary>Measurement context <span id="source-label">Awaiting source</span></summary><div id="source-details"></div></details>
+      </section>
+      <section id="rankings" aria-labelledby="rankings-title">
+        <div class="section-heading"><div><p class="eyebrow">WHERE TO FOCUS</p><h2 id="rankings-title">Priority queue <span id="rank-count" class="count">0</span></h2></div><span id="ranking-method" class="section-note">Awaiting measured priorities</span></div>
+        <div class="panel"><div class="filters"><label class="search-label"><span class="sr-only">Search paths</span><input id="search" type="search" placeholder="Search endpoints, jobs or queries…"></label><label><span class="sr-only">Path type</span><select id="kind"><option value="all">All path types</option><option value="endpoint">Endpoints</option><option value="job">Background jobs</option><option value="query">Database queries</option></select></label><label><span class="sr-only">Sort priority queue</span><select id="sort"><option value="exposure">Sort: tail exposure</option><option value="p95_ms">Sort: p95 latency</option><option value="p99_ms">Sort: p99 latency</option><option value="traffic_per_minute">Sort: traffic</option></select></label></div>
+          <div class="table-scroll"><table><thead><tr><th scope="col">#</th><th scope="col">Path / operation</th><th scope="col" class="numeric">Traffic / min</th><th scope="col" class="numeric">p95</th><th scope="col" class="numeric">p99</th><th scope="col" class="numeric">Tail exposure¹</th></tr></thead><tbody id="ranking-rows"></tbody></table></div>
+          <div id="rank-empty" class="empty"><span class="empty-icon">↗</span><h3>Waiting for the first measurement</h3><p>Endpoints, background jobs and queries will appear here once they have been measured. No synthetic numbers.</p></div>
+          <div id="path-detail" class="path-detail" hidden></div>
+          <p class="table-footnote">¹ Traffic/min × average of p95 and p99, in seconds/min. A prioritization proxy, not total observed waiting time. Missing values stay unranked.</p>
+        </div>
+      </section>
+      <section id="attempts" aria-labelledby="attempts-title"><div class="section-heading"><div><p class="eyebrow">FROM HYPOTHESIS TO PRODUCTION</p><h2 id="attempts-title">Fix tracker <span id="attempt-count" class="count">0</span></h2></div><label><span class="sr-only">Filter fixes by status</span><select id="attempt-filter"><option value="all">All fix statuses</option><option value="active">Active</option><option value="shipped">Shipped</option><option value="dropped">Dropped</option></select></label></div><div id="attempt-list"></div></section>
+      <section id="activity" aria-labelledby="activity-title"><div class="section-heading"><div><p class="eyebrow">INVESTIGATION LOG</p><h2 id="activity-title">Latest activity</h2></div></div><ol id="activity-list" class="panel activity"></ol></section>
+      <footer><span>Measured first. Optimized on purpose.</span><span id="last-read">Not yet refreshed</span><a href="/api/state" target="_blank" rel="noopener noreferrer">View source JSON ↗</a></footer>
+    </main>
+  </div>
+</body>
+</html>
