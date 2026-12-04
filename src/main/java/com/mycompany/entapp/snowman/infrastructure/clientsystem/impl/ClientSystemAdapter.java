@@ -13,7 +13,8 @@ import org.springframework.cache.annotation.Cacheable;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.stereotype.Component;
-import org.springframework.web.client.ResourceAccessException;
+import org.springframework.web.client.HttpStatusCodeException;
+import org.springframework.web.client.RestClientException;
 import org.springframework.web.client.RestTemplate;
 
 @Component
@@ -29,24 +30,25 @@ public class ClientSystemAdapter implements ClientSystemPort {
     @Cacheable(value = "clientSystemProjectsCache", key = "#clientId", unless = "#result == null")
     @Override
     public String getClientProjects(int clientId) {
-        ResponseEntity<String> response;
         try {
-            response = restTemplate.getForEntity(URI, String.class, clientId);
-        } catch (ResourceAccessException e) {
+            ResponseEntity<String> response = restTemplate.getForEntity(URI, String.class, clientId);
+
+            int retryCount = 0;
+            while (response.getStatusCode() != HttpStatus.OK) {
+                if (retryCount > MAX_RETRIES) {
+                    break;
+                }
+
+                response = restTemplate.getForEntity(URI, String.class, clientId);
+                retryCount++;
+            }
+
+            return response.getStatusCode() == HttpStatus.OK ? response.getBody() : null;
+        } catch (HttpStatusCodeException e) {
+            throw e;
+        } catch (RestClientException e) {
             LOG.warn("Client system unreachable or timed out for client {}: {}", clientId, e.getMessage());
             return null;
         }
-
-        int retryCount = 0;
-        while (response.getStatusCode() != HttpStatus.OK) {
-            if (retryCount > MAX_RETRIES) {
-                break;
-            }
-
-            response = restTemplate.getForEntity(URI, String.class, clientId);
-            retryCount++;
-        }
-
-        return response.getStatusCode() == HttpStatus.OK ? response.getBody() : null;
     }
 }
