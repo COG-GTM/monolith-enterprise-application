@@ -5,6 +5,10 @@ export function validateState(state) {
       throw new Error(`${key} must contain objects`);
     }
   }
+  for (const key of ['rankings', 'attempts']) {
+    const ids = state[key].map(item => item.id);
+    if (new Set(ids).size !== ids.length) throw new Error(`Duplicate ${key} ids`);
+  }
   for (const row of state.rankings) {
     if (typeof row.id !== 'string' || typeof row.name !== 'string') throw new Error('Ranking needs id and name');
     for (const key of ['traffic_per_minute', 'p95_ms', 'p99_ms']) {
