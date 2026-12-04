@@ -43,7 +43,10 @@ public class ClientServiceImpl implements ClientService {
 
         if (client.getProjects().isEmpty()) {
             // call Client System REST endpoint to get its project data.
-            processResponse(clientSystemPort.getClientProjects(clientId), client);
+            String body = clientSystemPort.getClientProjects(clientId);
+            if (body != null) {
+                processResponse(body, client);
+            }
         }
 
         return client;

@@ -22,7 +22,7 @@ public class ClientSystemAdapter implements ClientSystemPort {
     @Autowired
     private RestTemplate restTemplate;
 
-    @Cacheable(value = "clientSystemProjectsCache", key = "#clientId")
+    @Cacheable(value = "clientSystemProjectsCache", key = "#clientId", unless = "#result == null")
     @Override
     public String getClientProjects(int clientId) {
         ResponseEntity<String> response = restTemplate.getForEntity(URI, String.class, clientId);
@@ -37,6 +37,6 @@ public class ClientSystemAdapter implements ClientSystemPort {
             retryCount++;
         }
 
-        return response.getBody();
+        return response.getStatusCode() == HttpStatus.OK ? response.getBody() : null;
     }
 }
