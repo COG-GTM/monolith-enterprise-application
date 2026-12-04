@@ -31,8 +31,9 @@ def worker(host, port, path, count, out, errors, seed):
             conn.close()
             conn = http.client.HTTPConnection(host, port, timeout=30)
             ok = False
-        out.append((time.perf_counter() - start) * 1000)
-        if not ok:
+        if ok:
+            out.append((time.perf_counter() - start) * 1000)
+        else:
             errors.append(1)
     conn.close()
 
@@ -49,6 +50,8 @@ def run(host, port, path, concurrency, total):
         t.join()
     elapsed = time.perf_counter() - began
     out.sort()
+    if not out:
+        return {"path": path, "requests": 0, "errors": len(errors), "rps": 0.0, "p50_ms": None, "p95_ms": None, "p99_ms": None}
     pct = lambda q: round(out[min(len(out) - 1, int(q * len(out)))], 2)
     return {"path": path, "requests": len(out), "errors": len(errors),
             "rps": round(len(out) / elapsed, 1), "p50_ms": pct(0.50),
