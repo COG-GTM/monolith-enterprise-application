@@ -1,6 +1,6 @@
 # Monolith latency workbench
 
-A dependency-free, read-only dashboard, separate from the Java application. Requires Node.js 18+; no database, package installation, build step, API credentials or Java changes.
+A dependency-free, read-only dashboard, separate from the Java application. Requires Node.js 20+; no database, package installation, build step, API credentials or Java changes.
 
 ```sh
 cd tools/latency-dashboard
