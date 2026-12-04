@@ -21,7 +21,7 @@
         <glassfish.expression.language>2.2.6</glassfish.expression.language>
         <hibernate.validator.version>6.2.5.Final</hibernate.validator.version>
         <apache.commons-lang3.version>3.6</apache.commons-lang3.version>
-        <jackson.databind.version>2.15.4</jackson.databind.version>
+        <jackson.databind.version>2.16.2</jackson.databind.version>
         <mysql.version>8.4.0</mysql.version>
         <slf4j.api.version>1.7.25</slf4j.api.version>
         <hibernate.core.version>5.4.24.Final</hibernate.core.version>
