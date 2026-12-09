@@ -58,7 +58,7 @@ observe() {
     local base=$1 method=$2 path=$3 token=$4 status args=()
     [[ "$token" == none ]] || args=(-H "Authorization: Bearer $token")
     status=$(curl -sS --max-time 10 -X "$method" "${args[@]}" -D "$scratch/headers" -o "$scratch/body" \
-        -w '%{http_code}' "$base$path")
+        -w '%{http_code}' "$base$path") || { echo "curl failed: $method $base$path" >&2; return 1; }
     printf '%s|%s|%s|%s|%s|%s\n' "$status" "$(header content-type)" "$(header cache-control)" \
         "$(header x-content-type-options)" "$(header www-authenticate)" \
         "$(jq -cS . "$scratch/body" 2>/dev/null || cat "$scratch/body")"
@@ -85,8 +85,8 @@ assert_parity() {
     monolith=$(endpoint monolith 8090)
     for control in "${controls[@]}"; do
         read -r method path token <<< "$control"
-        expected=$(observe "$monolith" "$method" "$path" "$token")
-        actual=$(observe "$gateway" "$method" "$path" "$token")
+        expected=$(observe "$monolith" "$method" "$path" "$token") || return 1
+        actual=$(observe "$gateway" "$method" "$path" "$token") || return 1
         if [[ "$actual" != "$expected" ]]; then
             printf 'Gateway changed %s %s (%s)\nmonolith: %s\ngateway:  %s\n' \
                 "$method" "$path" "$token" "$expected" "$actual" >&2
