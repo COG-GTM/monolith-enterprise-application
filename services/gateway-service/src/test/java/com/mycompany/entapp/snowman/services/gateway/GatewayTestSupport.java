@@ -50,7 +50,8 @@ abstract class GatewayTestSupport {
             case "Bearer local.synthetic.unprivileged" -> new FakeUpstream.Reply(403, protectedHeaders, "");
             case "Bearer verifier.unavailable" -> new FakeUpstream.Reply(503, protectedHeaders, "");
             case "Bearer local.synthetic.operator" -> "image/png".equals(request.header("Accept"))
-                    ? new FakeUpstream.Reply(406, Map.of("Content-Type", "application/json"), NOT_ACCEPTABLE_BODY)
+                    ? new FakeUpstream.Reply(406, Map.of("Content-Type", "application/json", "Accept", "application/json"),
+                            NOT_ACCEPTABLE_BODY)
                     : request.path().equals("/redirect")
                     ? new FakeUpstream.Reply(302, Map.of("Location", "/elsewhere"), "")
                     : request.path().equals("/app/info")

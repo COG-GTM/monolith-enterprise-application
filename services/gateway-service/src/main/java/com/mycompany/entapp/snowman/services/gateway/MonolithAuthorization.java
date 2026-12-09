@@ -26,7 +26,7 @@ final class MonolithAuthorization {
     private static final Logger LOG = LoggerFactory.getLogger(MonolithAuthorization.class);
 
     private static final List<String> DENIAL_HEADERS = List.of(HttpHeaders.CONTENT_TYPE, HttpHeaders.CACHE_CONTROL,
-            HttpHeaders.PRAGMA, HttpHeaders.EXPIRES, HttpHeaders.WWW_AUTHENTICATE, "X-Content-Type-Options");
+            HttpHeaders.PRAGMA, HttpHeaders.EXPIRES, HttpHeaders.WWW_AUTHENTICATE, "X-Content-Type-Options", HttpHeaders.ACCEPT);
     // Accept and Accept-Charset select the monolith's error body format for a relayed denial.
     private static final List<String> CHECK_HEADERS = List.of(HttpHeaders.AUTHORIZATION, HttpHeaders.ACCEPT,
             HttpHeaders.ACCEPT_CHARSET);

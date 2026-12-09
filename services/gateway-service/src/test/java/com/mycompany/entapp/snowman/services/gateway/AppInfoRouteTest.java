@@ -131,6 +131,7 @@ class AppInfoRouteTest extends GatewayTestSupport {
 
         assertThat(response.statusCode()).isEqualTo(406);
         assertThat(response.body()).isEqualTo(NOT_ACCEPTABLE_BODY);
+        assertThat(response.headers().firstValue("Accept")).contains("application/json");
         assertThat(APP_INFO.requests).isEmpty();
     }
 
