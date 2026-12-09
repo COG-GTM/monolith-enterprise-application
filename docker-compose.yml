@@ -61,9 +61,11 @@ services:
     command:
       - |
         pw=$$(printf '%s' "$$APP_INFO_DB_PASSWORD" | sed -e 's/\\/\\\\/g' -e "s/'/''/g")
-        mysql -h db -uroot snowman -e "CREATE USER IF NOT EXISTS 'appinfo'@'%' IDENTIFIED BY '$$pw';
-        ALTER USER 'appinfo'@'%' IDENTIFIED BY '$$pw';
-        GRANT SELECT ON snowman.app_info TO 'appinfo'@'%';"
+        # SQL goes over stdin (printf is a shell builtin) so the password is not in process arguments.
+        printf "CREATE USER IF NOT EXISTS 'appinfo'@'%%' IDENTIFIED BY '%s';
+        ALTER USER 'appinfo'@'%%' IDENTIFIED BY '%s';
+        GRANT SELECT ON snowman.app_info TO 'appinfo'@'%%';
+        " "$$pw" "$$pw" | mysql -h db -uroot snowman
     depends_on:
       migrate: {condition: service_completed_successfully}
 
