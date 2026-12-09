@@ -101,15 +101,22 @@ and so on. Stop with `docker compose down -v`.
 ## AppInfo cutover and rollback rehearsal
 
 Every path goes to the monolith while `APP_INFO_ROUTE_ENABLED=false` (the
-default). To send `GET /app/info` to AppInfo, recreate only the gateway:
+default). To send `GET /app/info` to AppInfo, confirm AppInfo is ready, then
+recreate only the gateway and check one authorized read through it. The
+gateway's own health check does not cover AppInfo, so a successful `up` alone
+does not prove the cutover:
 
 ```sh
+docker compose up -d --wait app-info-service
 APP_INFO_ROUTE_ENABLED=true docker compose up -d --wait --no-deps gateway
+curl -fsS -H 'Authorization: Bearer local.synthetic.operator' http://127.0.0.1:8080/app/info
 ```
 
+If the read fails, roll back as below.
+
 The gateway first replays the caller's `Authorization` header to the
-monolith's `GET /app/info`; only a 2xx answer reaches AppInfo, and a 401 or
-403 is returned unchanged. To roll back, recreate the gateway with
+monolith's `GET /app/info`; only a 2xx answer reaches AppInfo, and a 401,
+403 or 406 is returned unchanged. To roll back, recreate the gateway with
 `APP_INFO_ROUTE_ENABLED=false`. No database or broker rollback is needed for
 this read-only route. Stop AppInfo only after traffic has moved back.
 
