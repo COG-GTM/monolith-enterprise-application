@@ -1,5 +1,8 @@
 package com.mycompany.entapp.snowman.services.commons;
 
+import java.util.Collections;
+import java.util.IdentityHashMap;
+
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.core.Ordered;
@@ -7,6 +10,7 @@ import org.springframework.core.annotation.AnnotatedElementUtils;
 import org.springframework.core.annotation.Order;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ProblemDetail;
+import org.springframework.web.ErrorResponse;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
@@ -19,10 +23,16 @@ class ServiceProblemDetails extends ResponseEntityExceptionHandler {
 
     @ExceptionHandler(Exception.class)
     ProblemDetail handleUnexpectedException(Exception exception) {
-        ResponseStatus responseStatus = AnnotatedElementUtils.findMergedAnnotation(
-                exception.getClass(), ResponseStatus.class);
-        if (responseStatus != null) {
-            return ProblemDetail.forStatus(responseStatus.code());
+        var visited = Collections.newSetFromMap(new IdentityHashMap<Throwable, Boolean>());
+        for (Throwable cause = exception; cause != null && visited.add(cause); cause = cause.getCause()) {
+            if (cause instanceof ErrorResponse error) {
+                return ProblemDetail.forStatus(error.getStatusCode());
+            }
+            ResponseStatus responseStatus = AnnotatedElementUtils.findMergedAnnotation(
+                    cause.getClass(), ResponseStatus.class);
+            if (responseStatus != null) {
+                return ProblemDetail.forStatus(responseStatus.code());
+            }
         }
 
         LOG.error("Unhandled request failure ({})", exception.getClass().getName());

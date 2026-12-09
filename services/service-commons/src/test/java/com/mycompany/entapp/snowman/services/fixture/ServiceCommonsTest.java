@@ -1,6 +1,7 @@
 package com.mycompany.entapp.snowman.services.fixture;
 
 import java.net.URI;
+import java.util.Map;
 import java.util.UUID;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -22,12 +23,16 @@ import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
+import org.springframework.http.ProblemDetail;
 import org.springframework.http.server.ServletServerHttpRequest;
+import org.springframework.web.ErrorResponse;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.client.RestClient;
+import org.springframework.web.server.ResponseStatusException;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -97,6 +102,22 @@ class ServiceCommonsTest {
         assertThat(output.getOut()).doesNotContain("fixture internal detail");
     }
 
+    @Test
+    void preservesStatusOfDirectAndWrappedExceptions() throws Exception {
+        var expectations = Map.of(
+                "direct-annotation", HttpStatus.NOT_FOUND,
+                "wrapped-annotation", HttpStatus.NOT_FOUND,
+                "wrapped-error-response", HttpStatus.FORBIDDEN,
+                "wrapped-response-status", HttpStatus.CONFLICT
+        );
+        for (var expectation : expectations.entrySet()) {
+            var response = http.getForEntity(url("/status-failure?kind=" + expectation.getKey()), String.class);
+            assertThat(response.getStatusCode()).isEqualTo(expectation.getValue());
+            assertThat(response.getHeaders().getContentType()).isEqualTo(MediaType.APPLICATION_PROBLEM_JSON);
+            assertThat(json.readTree(response.getBody()).path("status").asInt()).isEqualTo(expectation.getValue().value());
+        }
+    }
+
     private String url(String path) {
         return "http://127.0.0.1:" + port + path;
     }
@@ -135,6 +156,34 @@ class ServiceCommonsTest {
         @GetMapping("/failure")
         void fail() {
             throw new IllegalStateException("fixture internal detail");
+        }
+
+        @GetMapping("/status-failure")
+        void failWithStatus(@RequestParam String kind) {
+            switch (kind) {
+                case "direct-annotation" -> throw new MissingRecord();
+                case "wrapped-annotation" -> throw new IllegalStateException(new MissingRecord());
+                case "wrapped-error-response" -> throw new IllegalStateException(new ForbiddenRecord());
+                case "wrapped-response-status" -> throw new IllegalStateException(
+                        new IllegalArgumentException(new ResponseStatusException(HttpStatus.CONFLICT)));
+                default -> throw new IllegalArgumentException();
+            }
+        }
+    }
+
+    @ResponseStatus(HttpStatus.NOT_FOUND)
+    static class MissingRecord extends RuntimeException {
+    }
+
+    static class ForbiddenRecord extends RuntimeException implements ErrorResponse {
+        @Override
+        public HttpStatus getStatusCode() {
+            return HttpStatus.FORBIDDEN;
+        }
+
+        @Override
+        public ProblemDetail getBody() {
+            return ProblemDetail.forStatus(getStatusCode());
         }
     }
 }
