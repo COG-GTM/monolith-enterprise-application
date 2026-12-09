@@ -1,0 +1,162 @@
+# Local-only stack for the strangler-fig migration (ADR 0004, ADR 0007).
+# Build the images first with scripts/compose-build-images.sh, then see
+# docs/migration/microservices-roadmap.md for how to run and roll back routes.
+#
+# The monolith runs with the local smoke access fixture from target/test-classes
+# (bearer tokens local.synthetic.operator / local.synthetic.admin); never use this
+# file outside a developer machine or CI.
+
+name: snowman
+
+x-java-service: &java-service
+  restart: unless-stopped
+  pull_policy: never
+
+x-monolith-env: &monolith-env
+  JDBC_URL: jdbc:mysql://db:3306/snowman?allowPublicKeyRetrieval=true&sslMode=DISABLED&connectTimeout=2000&socketTimeout=3000
+  JDBC_USERNAME: snowman
+  JDBC_PASSWORD: ${SNOWMAN_DB_PASSWORD:?export SNOWMAN_DB_PASSWORD}
+  JMS_BROKER_URL: tcp://broker:61616
+  CLIENT_SYSTEM_URL: http://client-system:8080/client-system
+  SNOWMAN_SCHEDULER_ENABLED: "false"
+
+services:
+  db:
+    image: ${MYSQL_IMAGE:-mysql:8.0@sha256:7dcddc01f13bab2f15cde676d44d01f61fc9f99fe7785e86196dfc07d358ae2b}
+    environment:
+      MYSQL_ROOT_PASSWORD: ${SNOWMAN_DB_ROOT_PASSWORD:?export SNOWMAN_DB_ROOT_PASSWORD}
+      MYSQL_DATABASE: snowman
+      MYSQL_USER: snowman
+      MYSQL_PASSWORD: ${SNOWMAN_DB_PASSWORD:?export SNOWMAN_DB_PASSWORD}
+    healthcheck:
+      test: ["CMD-SHELL", "MYSQL_PWD=\"$$MYSQL_PASSWORD\" mysql -h 127.0.0.1 -u\"$$MYSQL_USER\" -e 'SELECT 1' snowman"]
+      interval: 2s
+      timeout: 5s
+      retries: 60
+
+  broker:
+    image: ${BROKER_IMAGE:-apache/activemq-classic:5.18.7@sha256:65814d0a18a16bef9096ce7829fcb27e501e281e0ef1064857b9eded4927508c}
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sS -o /dev/null http://127.0.0.1:8161/"]
+      interval: 2s
+      timeout: 5s
+      retries: 60
+
+  migrate:
+    image: ${SNOWMAN_IMAGE:-snowman:local}
+    pull_policy: never
+    command: ["migrate", "--local-demo"]
+    environment: *monolith-env
+    depends_on:
+      db: {condition: service_healthy}
+      broker: {condition: service_healthy}
+
+  # SELECT-only account for AppInfo on the shared schema (ADR 0005).
+  db-grants:
+    image: ${MYSQL_IMAGE:-mysql:8.0@sha256:7dcddc01f13bab2f15cde676d44d01f61fc9f99fe7785e86196dfc07d358ae2b}
+    environment:
+      MYSQL_PWD: ${SNOWMAN_DB_ROOT_PASSWORD:?export SNOWMAN_DB_ROOT_PASSWORD}
+      APP_INFO_DB_PASSWORD: ${APP_INFO_DB_PASSWORD:?export APP_INFO_DB_PASSWORD}
+    entrypoint: ["sh", "-c"]
+    command:
+      - |
+        # The trailing "." keeps $$(...) from stripping trailing newlines from the password.
+        pw=$$(printf '%s.' "$$APP_INFO_DB_PASSWORD" | sed -e 's/\\/\\\\/g' -e "s/'/''/g")
+        pw=$${pw%.}
+        # SQL goes over stdin (printf is a shell builtin) so the password is not in process arguments.
+        printf "CREATE USER IF NOT EXISTS 'appinfo'@'%%' IDENTIFIED BY '%s';
+        ALTER USER 'appinfo'@'%%' IDENTIFIED BY '%s';
+        GRANT SELECT ON snowman.app_info TO 'appinfo'@'%%';
+        " "$$pw" "$$pw" | mysql -h db -uroot snowman
+    depends_on:
+      migrate: {condition: service_completed_successfully}
+
+  monolith:
+    <<: *java-service
+    image: ${SNOWMAN_IMAGE:-snowman:local}
+    entrypoint: ["java", "-cp", "/app/snowman.jar:/checks", "com.mycompany.entapp.snowman.ContainerDependencyProbe"]
+    command: ["serve"]
+    environment: *monolith-env
+    volumes:
+      - ./target/test-classes:/checks:ro
+    ports:
+      - "127.0.0.1:${MONOLITH_PORT:-8090}:8090"
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS -o /dev/null -H 'Authorization: Bearer local.synthetic.operator' http://127.0.0.1:8090/health"]
+      interval: 2s
+      timeout: 5s
+      retries: 60
+    depends_on:
+      migrate: {condition: service_completed_successfully}
+
+  app-info-service:
+    <<: *java-service
+    image: ${APP_INFO_IMAGE:-app-info-service:local}
+    environment:
+      SPRING_DATASOURCE_URL: jdbc:mysql://db:3306/snowman?allowPublicKeyRetrieval=true&sslMode=DISABLED&connectTimeout=2000&socketTimeout=3000
+      SPRING_DATASOURCE_USERNAME: appinfo
+      SPRING_DATASOURCE_PASSWORD: ${APP_INFO_DB_PASSWORD:?export APP_INFO_DB_PASSWORD}
+      SPRING_LIQUIBASE_ENABLED: "false"
+    ports:
+      - "127.0.0.1:${APP_INFO_PORT:-8091}:8091"
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS -o /dev/null http://127.0.0.1:8091/actuator/health/readiness"]
+      interval: 2s
+      timeout: 5s
+      retries: 60
+    depends_on:
+      db-grants: {condition: service_completed_successfully}
+
+  user-service:
+    <<: *java-service
+    image: ${USER_SERVICE_IMAGE:-user-service:local}
+    ports:
+      - "127.0.0.1:${USER_SERVICE_PORT:-8092}:8092"
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS -o /dev/null http://127.0.0.1:8092/actuator/health/readiness"]
+      interval: 2s
+      timeout: 5s
+      retries: 60
+
+  workforce-service:
+    <<: *java-service
+    image: ${WORKFORCE_SERVICE_IMAGE:-workforce-service:local}
+    ports:
+      - "127.0.0.1:${WORKFORCE_SERVICE_PORT:-8093}:8093"
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS -o /dev/null http://127.0.0.1:8093/actuator/health/readiness"]
+      interval: 2s
+      timeout: 5s
+      retries: 60
+
+  client-project-service:
+    <<: *java-service
+    image: ${CLIENT_PROJECT_SERVICE_IMAGE:-client-project-service:local}
+    ports:
+      - "127.0.0.1:${CLIENT_PROJECT_SERVICE_PORT:-8094}:8094"
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS -o /dev/null http://127.0.0.1:8094/actuator/health/readiness"]
+      interval: 2s
+      timeout: 5s
+      retries: 60
+
+  # Edge entry point. Every path goes to the monolith; /app/info goes to
+  # app-info-service only while APP_INFO_ROUTE_ENABLED=true, and only after the
+  # monolith has authorized the caller. Roll back by recreating with false.
+  gateway:
+    <<: *java-service
+    image: ${GATEWAY_IMAGE:-gateway-service:local}
+    environment:
+      MONOLITH_URI: http://monolith:8090
+      APP_INFO_URI: http://app-info-service:8091
+      APP_INFO_ROUTE_ENABLED: ${APP_INFO_ROUTE_ENABLED:-false}
+    ports:
+      - "127.0.0.1:${GATEWAY_PORT:-8080}:8080"
+      - "127.0.0.1:${GATEWAY_MANAGEMENT_PORT:-8081}:8081"
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS -o /dev/null http://127.0.0.1:8081/actuator/health/readiness"]
+      interval: 2s
+      timeout: 5s
+      retries: 60
+    depends_on:
+      monolith: {condition: service_healthy}

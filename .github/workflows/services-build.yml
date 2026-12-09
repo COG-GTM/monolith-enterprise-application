@@ -1,0 +1,49 @@
+name: Snowman services build
+
+on:
+  pull_request:
+  push:
+    branches:
+      - master
+      - devin/ab-microservices-scaffold
+
+permissions:
+  contents: read
+
+jobs:
+  services:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+          cache-dependency-path: |
+            pom.xml
+            services/**/pom.xml
+      - name: Build and test the services reactor
+        run: mvn -B -ntp -f services/pom.xml clean verify
+      - name: Build AppInfo and monolith reference images
+        run: |
+          mvn -B -ntp -DskipTests package
+          if ! docker build -t snowman:app-info-reference .; then
+            base=$(sed -n '1s/^FROM //p' Dockerfile)
+            docker build --build-context "${base}=docker-image://mirror.gcr.io/library/${base}" -t snowman:app-info-reference .
+          fi
+          if ! docker build -t app-info-service:ci services/app-info-service; then
+            base=$(sed -n 's/^ARG JAVA_IMAGE=//p' services/app-info-service/Dockerfile)
+            docker build --build-arg "JAVA_IMAGE=mirror.gcr.io/library/${base}" -t app-info-service:ci services/app-info-service
+          fi
+      - name: Smoke-test AppInfo and compare its contract with the monolith
+        run: bash services/app-info-service/container-smoke.sh app-info-service:ci snowman:app-info-reference
+      - name: Smoke-test the bounded-context containers
+        run: |
+          for service_port in user:8092 workforce:8093 client-project:8094; do
+            service="${service_port%:*}-service"
+            docker build --build-arg JAVA_IMAGE=mirror.gcr.io/library/eclipse-temurin:21-jre-noble@sha256:d8c4be3c3bfbb003cf84ce7ad32dd73533cee8f21bd8a0a1f9a38eaddcdfd443 \
+              -t "$service:ci" "services/$service"
+            bash scripts/service-container-smoke.sh "$service:ci" "${service_port#*:}"
+          done
