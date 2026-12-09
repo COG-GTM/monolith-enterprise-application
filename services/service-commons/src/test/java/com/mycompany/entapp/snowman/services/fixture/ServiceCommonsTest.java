@@ -1,6 +1,7 @@
 package com.mycompany.entapp.snowman.services.fixture;
 
 import java.net.URI;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
@@ -170,7 +171,7 @@ class ServiceCommonsTest {
                 case "wrapped-annotation" -> throw new IllegalStateException(new MissingRecord());
                 case "wrapped-error-response" -> throw new IllegalStateException(new ForbiddenRecord());
                 case "wrapped-method-not-allowed" -> throw new IllegalStateException(
-                        new HttpRequestMethodNotSupportedException("GET", new String[]{"POST", "PUT"}));
+                        new HttpRequestMethodNotSupportedException("GET", List.of("POST", "PUT")));
                 case "wrapped-response-status" -> throw new IllegalStateException(
                         new IllegalArgumentException(new ResponseStatusException(HttpStatus.CONFLICT)));
                 default -> throw new IllegalArgumentException();
