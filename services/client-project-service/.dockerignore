@@ -1,0 +1,4 @@
+**
+!Dockerfile
+!target/
+!target/client-project-service-*.jar

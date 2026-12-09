@@ -39,3 +39,11 @@ jobs:
           fi
       - name: Smoke-test AppInfo and compare its contract with the monolith
         run: bash services/app-info-service/container-smoke.sh app-info-service:ci snowman:app-info-reference
+      - name: Smoke-test the bounded-context containers
+        run: |
+          for service_port in user:8092 workforce:8093 client-project:8094; do
+            service="${service_port%:*}-service"
+            docker build --build-arg JAVA_IMAGE=mirror.gcr.io/library/eclipse-temurin:21-jre-noble@sha256:d8c4be3c3bfbb003cf84ce7ad32dd73533cee8f21bd8a0a1f9a38eaddcdfd443 \
+              -t "$service:ci" "services/$service"
+            bash scripts/service-container-smoke.sh "$service:ci" "${service_port#*:}"
+          done
