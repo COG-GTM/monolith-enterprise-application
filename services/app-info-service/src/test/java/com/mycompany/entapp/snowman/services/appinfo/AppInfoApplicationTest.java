@@ -21,6 +21,7 @@ class AppInfoApplicationTest {
         var response = http.getForEntity("/app/info", AppInfo.class);
         assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
         assertThat(response.getHeaders().getContentType()).isEqualTo(MediaType.APPLICATION_JSON);
+        assertThat(response.getHeaders().getCacheControl()).isEqualTo("no-store");
         assertThat(response.getBody()).isEqualTo(new AppInfo(1, "1.0.0"));
     }
 

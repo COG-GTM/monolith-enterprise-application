@@ -52,11 +52,14 @@ broker_ready() {
 }
 
 app_info_response() {
-    local response metadata body
-    response=$(curl -fsS --max-time 4 -H 'Accept: application/json' -w '\n%{http_code} %{content_type}' "$@")
+    local response metadata body cache_control
+    response=$(curl -fsS --max-time 4 -D - -H 'Accept: application/json' -w '\n%{http_code} %{content_type}' "$@") || return
+    cache_control=$(awk 'tolower($0) ~ /^cache-control:/ { sub(/^[^:]*:[[:blank:]]*/, ""); sub(/\r$/, ""); print }' \
+        <<< "${response%%$'\r\n\r\n'*}")
+    response=${response#*$'\r\n\r\n'}
     metadata=${response##*$'\n'}
-    body=$(jq -cS . <<< "${response%$'\n'*}")
-    printf '%s %s\n' "$metadata" "$body"
+    body=$(jq -cS . <<< "${response%$'\n'*}") || return
+    printf '%s %s; Cache-Control: %s\n' "$metadata" "$body" "$cache_control"
 }
 
 [[ "$(docker run --rm --entrypoint id "$image" -u)" == 10001 ]]
@@ -93,7 +96,7 @@ echo 'AppInfo actuator health, liveness and readiness: status UP'
 
 reference=$(app_info_response -H "$operator_header" "$monolith_base/app/info")
 actual=$(app_info_response "$service_base/app/info")
-[[ "$reference" == '200 application/json {"id":42,"version":"9.8.7-smoke"}' ]]
+[[ "$reference" == '200 application/json {"id":42,"version":"9.8.7-smoke"}; Cache-Control: no-store' ]]
 if [[ "$actual" != "$reference" ]]; then
     printf 'AppInfo parity mismatch\nmonolith: %s\nservice:  %s\n' "$reference" "$actual" >&2
     exit 1

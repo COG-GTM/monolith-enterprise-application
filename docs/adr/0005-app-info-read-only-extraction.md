@@ -94,7 +94,7 @@ bash services/app-info-service/container-smoke.sh
 
 The smoke uses the running monolith and AppInfo against the same synthetic
 MySQL row with a non-default ID and version. It compares the status, JSON media
-type and full JSON body, and checks AppInfo's health probes. The service reactor
+type, full JSON body and `Cache-Control` header, and checks AppInfo's health probes. The service reactor
 also runs the standalone Liquibase fixture against an in-memory database. In
 case of Docker Hub throttling, use the matching pinned library images on
 `mirror.gcr.io/library/` (AppInfo build argument `JAVA_IMAGE`, smoke variable
