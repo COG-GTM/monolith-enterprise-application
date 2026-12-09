@@ -110,12 +110,14 @@ so a successful `up` alone does not prove the cutover:
 docker compose up -d --wait app-info-service
 APP_INFO_ROUTE_ENABLED=true docker compose up -d --wait --no-deps gateway
 auth='Authorization: Bearer local.synthetic.operator'
-diff <(curl -fsS -H "$auth" http://127.0.0.1:8090/app/info) \
-     <(curl -fsS -H "$auth" http://127.0.0.1:8080/app/info)
+direct=$(curl -fsS -H "$auth" http://127.0.0.1:8090/app/info) &&
+  routed=$(curl -fsS -H "$auth" http://127.0.0.1:8080/app/info) &&
+  [ "$direct" = "$routed" ] && echo "cutover OK"
 ```
 
-Both services cache `app_info` at startup, so a difference (or a failed read)
-means AppInfo is stale or down: roll back as below.
+Both services cache `app_info` at startup, so anything other than
+`cutover OK` (a failed read or a different body) means AppInfo is stale or
+down: roll back as below.
 
 The gateway first replays the caller's `Authorization` header to the
 monolith's `GET /app/info`; only a 2xx answer reaches AppInfo, and a 401,
