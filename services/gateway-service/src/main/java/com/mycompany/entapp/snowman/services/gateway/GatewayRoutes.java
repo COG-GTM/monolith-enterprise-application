@@ -50,7 +50,13 @@ class GatewayRoutes {
                 .route(RequestPredicates.all(), http())
                 .before(uri(properties.monolithUri()))
                 .build();
-        return routes == null ? monolith : routes.and(monolith);
+        // The proxy collapses repeated slashes when it rebuilds the upstream URI, but the monolith's
+        // Jetty rejects them as ambiguous; reject them here instead of serving the collapsed path.
+        RouterFunction<ServerResponse> ambiguous = route("ambiguous-path")
+                .route(request -> request.servletRequest().getRequestURI().contains("//"),
+                        request -> ServerResponse.badRequest().build())
+                .build();
+        return ambiguous.and(routes == null ? monolith : routes.and(monolith));
     }
 
     // The monolith authorizes on the raw request URI, so matrix parameters, encoded characters or
