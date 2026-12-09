@@ -83,6 +83,10 @@ docker compose up -d --wait
 curl -H 'Authorization: Bearer local.synthetic.operator' http://127.0.0.1:8080/app/info
 ```
 
+MySQL keeps the passwords it was first started with. Reuse the same values
+while the database volume exists, or run `docker compose down -v` before
+exporting new ones.
+
 If Docker Hub rate-limits MySQL or ActiveMQ, export
 `MYSQL_IMAGE=mirror.gcr.io/library/mysql:8.0@sha256:7dcddc01f13bab2f15cde676d44d01f61fc9f99fe7785e86196dfc07d358ae2b`
 and
