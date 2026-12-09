@@ -59,10 +59,10 @@ services:
       APP_INFO_DB_PASSWORD: ${APP_INFO_DB_PASSWORD:?export APP_INFO_DB_PASSWORD}
     entrypoint: ["sh", "-c"]
     command:
-      - >-
-        mysql -h db -uroot snowman -e
-        "CREATE USER IF NOT EXISTS 'appinfo'@'%' IDENTIFIED BY '$$APP_INFO_DB_PASSWORD';
-        ALTER USER 'appinfo'@'%' IDENTIFIED BY '$$APP_INFO_DB_PASSWORD';
+      - |
+        pw=$$(printf '%s' "$$APP_INFO_DB_PASSWORD" | sed -e 's/\\/\\\\/g' -e "s/'/''/g")
+        mysql -h db -uroot snowman -e "CREATE USER IF NOT EXISTS 'appinfo'@'%' IDENTIFIED BY '$$pw';
+        ALTER USER 'appinfo'@'%' IDENTIFIED BY '$$pw';
         GRANT SELECT ON snowman.app_info TO 'appinfo'@'%';"
     depends_on:
       migrate: {condition: service_completed_successfully}

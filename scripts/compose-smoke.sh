@@ -16,7 +16,8 @@ export CLIENT_PROJECT_SERVICE_IMAGE=${CLIENT_PROJECT_SERVICE_IMAGE:-client-proje
 export GATEWAY_IMAGE=${GATEWAY_IMAGE:-gateway-service:$tag}
 export SNOWMAN_DB_ROOT_PASSWORD="smoke-$(openssl rand -hex 12)"
 export SNOWMAN_DB_PASSWORD="smoke-$(openssl rand -hex 12)"
-export APP_INFO_DB_PASSWORD="smoke-$(openssl rand -hex 12)"
+# Quote and backslash prove db-grants escapes the password.
+export APP_INFO_DB_PASSWORD="smoke'\\-$(openssl rand -hex 12)"
 for port in GATEWAY_PORT GATEWAY_MANAGEMENT_PORT MONOLITH_PORT APP_INFO_PORT USER_SERVICE_PORT \
         WORKFORCE_SERVICE_PORT CLIENT_PROJECT_SERVICE_PORT; do
     export "$port=0"
