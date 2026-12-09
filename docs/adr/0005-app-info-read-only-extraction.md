@@ -95,11 +95,24 @@ bash services/app-info-service/container-smoke.sh
 
 The smoke uses the running monolith and AppInfo against the same synthetic
 MySQL row with a non-default ID and version. It compares the status, JSON media
-type, full JSON body and `Cache-Control` header, and checks AppInfo's health probes. The service reactor
-also runs the standalone Liquibase fixture against an in-memory database. In
-case of Docker Hub throttling, use the matching pinned library images on
-`mirror.gcr.io/library/` (AppInfo build argument `JAVA_IMAGE`, smoke variable
-`MYSQL_IMAGE`).
+type, full JSON body and `Cache-Control` header, and checks AppInfo's health
+probes. The service reactor also runs the standalone Liquibase fixture against
+an in-memory database.
+
+If a Docker Hub build fails, the services workflow retries with the same pinned
+base digest from `mirror.gcr.io/library/`. The monolith reference build uses a
+named build context without changing the monolith Dockerfile. To use the
+fallback locally:
+
+```sh
+base=$(sed -n '1s/^FROM //p' Dockerfile)
+docker build --build-context "${base}=docker-image://mirror.gcr.io/library/${base}" -t snowman:local .
+base=$(sed -n 's/^ARG JAVA_IMAGE=//p' services/app-info-service/Dockerfile)
+docker build --build-arg "JAVA_IMAGE=mirror.gcr.io/library/${base}" -t app-info-service:local services/app-info-service
+```
+
+If the MySQL pull is throttled, set `MYSQL_IMAGE` to the matching pinned
+`mirror.gcr.io/library/mysql` image when running the smoke.
 
 The Snowman application owner coordinates release and rollback. Follow the
 [migration roadmap](../migration/microservices-roadmap.md) for the gateway

@@ -29,7 +29,13 @@ jobs:
       - name: Build AppInfo and monolith reference images
         run: |
           mvn -B -ntp -DskipTests package
-          docker build -t snowman:app-info-reference .
-          docker build -t app-info-service:ci services/app-info-service
+          if ! docker build -t snowman:app-info-reference .; then
+            base=$(sed -n '1s/^FROM //p' Dockerfile)
+            docker build --build-context "${base}=docker-image://mirror.gcr.io/library/${base}" -t snowman:app-info-reference .
+          fi
+          if ! docker build -t app-info-service:ci services/app-info-service; then
+            base=$(sed -n 's/^ARG JAVA_IMAGE=//p' services/app-info-service/Dockerfile)
+            docker build --build-arg "JAVA_IMAGE=mirror.gcr.io/library/${base}" -t app-info-service:ci services/app-info-service
+          fi
       - name: Smoke-test AppInfo and compare its contract with the monolith
         run: bash services/app-info-service/container-smoke.sh app-info-service:ci snowman:app-info-reference
