@@ -51,8 +51,8 @@ flowchart LR
 ## Non-functional requirements
 
 Availability must not regress on the monolith. Service liveness and readiness
-are exposed via Actuator; readiness checks database connectivity separately
-from the cached AppInfo route. Target SLOs, latency budget, peak load and scaling
+are exposed via Actuator; readiness checks database connectivity and requires
+exactly one row in the startup snapshot. Target SLOs, latency budget, peak load and scaling
 limits are TBD before a shared rollout. There is no new shared data to restore
 or reconcile (RPO unchanged); route rollback time is TBD in the gateway
 rehearsal. No active traffic is moved by this change.

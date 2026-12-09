@@ -1,27 +1,30 @@
 package com.mycompany.entapp.snowman.services.appinfo;
 
-import java.util.HashMap;
-import java.util.Map;
 import java.util.Optional;
 
+import org.springframework.boot.actuate.health.Health;
+import org.springframework.boot.actuate.health.HealthIndicator;
 import org.springframework.boot.sql.init.dependency.DependsOnDatabaseInitialization;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Component;
 
 @Component
 @DependsOnDatabaseInitialization
-class AppInfoSnapshot {
-    private final Map<Integer, AppInfo> entries;
+class AppInfoSnapshot implements HealthIndicator {
+    private final Optional<AppInfo> entry;
 
     AppInfoSnapshot(JdbcTemplate jdbc) {
-        Map<Integer, AppInfo> byId = new HashMap<>();
-        jdbc.query("SELECT id, version FROM app_info",
-                (rs, row) -> new AppInfo(rs.getInt("id"), rs.getString("version")))
-                .forEach(info -> byId.put(info.id(), info));
-        entries = Map.copyOf(byId);
+        var rows = jdbc.query("SELECT id, version FROM app_info",
+                (rs, row) -> new AppInfo(rs.getInt("id"), rs.getString("version")));
+        entry = rows.size() == 1 ? Optional.of(rows.getFirst()) : Optional.empty();
     }
 
     Optional<AppInfo> singleEntry() {
-        return entries.size() == 1 ? Optional.of(entries.values().iterator().next()) : Optional.empty();
+        return entry;
+    }
+
+    @Override
+    public Health health() {
+        return entry.isPresent() ? Health.up().build() : Health.down().build();
     }
 }
