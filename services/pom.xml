@@ -15,5 +15,6 @@
     <modules>
         <module>service-parent</module>
         <module>service-commons</module>
+        <module>app-info-service</module>
     </modules>
 </project>

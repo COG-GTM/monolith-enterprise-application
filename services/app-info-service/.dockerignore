@@ -1,0 +1,4 @@
+**
+!Dockerfile
+!target/
+!target/app-info-service-0.1.0-SNAPSHOT.jar

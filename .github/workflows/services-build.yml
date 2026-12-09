@@ -21,6 +21,15 @@ jobs:
           distribution: temurin
           java-version: '21'
           cache: maven
-          cache-dependency-path: 'services/**/pom.xml'
+          cache-dependency-path: |
+            pom.xml
+            services/**/pom.xml
       - name: Build and test the services reactor
         run: mvn -B -ntp -f services/pom.xml clean verify
+      - name: Build AppInfo and monolith reference images
+        run: |
+          mvn -B -ntp -DskipTests package
+          docker build -t snowman:app-info-reference .
+          docker build -t app-info-service:ci services/app-info-service
+      - name: Smoke-test AppInfo and compare its contract with the monolith
+        run: bash services/app-info-service/container-smoke.sh app-info-service:ci snowman:app-info-reference

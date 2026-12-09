@@ -1,0 +1,111 @@
+# ADR 0005: Extract the AppInfo read route without moving its data
+
+- **Status:** Proposed
+- **Date:** 2026-12-09
+- **Ticket:** AB-671
+- **ARB ticket:** TO BE CREATED
+- **Related:** [ADR 0004](0004-strangler-fig-microservices-decomposition.md)
+
+## Context
+
+AB-671 introduces the first independently runnable service (ARB T1) while
+keeping the monolith and its data source unchanged. The monolith serves
+`GET /app/info` from a startup snapshot of `app_info`. An authorized read
+returns HTTP 200 and JSON with a numeric `id` and string `version` from the
+single record, rather than from build metadata. The seeded response is
+`{"id":1,"version":"1.0.0"}`.
+
+## Decision
+
+We will run AppInfo independently on JDK 21 and Spring Boot, load the same
+startup snapshot through a `SELECT`-only MySQL identity, and preserve the
+successful HTTP read contract. The monolith remains the sole migrator of the
+shared schema. AppInfo ships a Liquibase changelog only for a fresh, disposable
+fixture database; it is disabled by default, must be explicitly enabled and
+halts if the fixture table already exists before its changeset runs. No route
+switch or new ingress is included in AB-671.
+
+## Alternatives considered
+
+- **Do nothing:** Leaves the monolith unchanged but does not establish the
+  build, runtime or parity pattern for the first slice.
+- **Enable service-side migrations against the shared schema:** Creates
+  competing migration ownership and requires DDL privileges for a reader.
+- **Proxy the monolith or store a new copy:** A proxy does not establish an
+  independent reader; a new copy splits data and adds synchronization.
+
+## Architecture
+
+```mermaid
+flowchart LR
+    parity["Local parity smoke"]
+    monolith["Snowman monolith (unchanged)"]
+    appinfo["AppInfo service (private, no gateway route)"]
+    db[("Existing MySQL: app_info")]
+    parity -->|"HTTP GET; synthetic operator fixture"| monolith
+    parity -->|"HTTP GET; loopback-bound fixture"| appinfo
+    monolith -->|"JDBC; existing identity and migrations"| db
+    appinfo -->|"JDBC; SELECT-only identity"| db
+```
+
+## Non-functional requirements
+
+Availability must not regress on the monolith. Service liveness and readiness
+are exposed via Actuator; readiness checks database connectivity separately
+from the cached AppInfo route. Target SLOs, latency budget, peak load and scaling
+limits are TBD before a shared rollout. There is no new shared data to restore
+or reconcile (RPO unchanged); route rollback time is TBD in the gateway
+rehearsal. No active traffic is moved by this change.
+
+## Security and compliance
+
+Only synthetic version metadata is used in the standalone fixture. The service
+does not change residency, encryption at rest, or public auth. The service has
+no public routing and does not replace the monolith operator authorization;
+any later gateway opt-in must preserve that authorization. Keep Actuator
+internal. Use a table-scoped `SELECT` identity and inject credentials at runtime
+with the approved secret mechanism. Shared TLS/access requirements remain in
+ADRs 0001 and 0003; loopback HTTP and cleartext Docker-network JDBC in smoke are
+for synthetic local tests only. Keep correlation logging from service-commons;
+do not log secrets or the response payload in shared environments.
+
+## Cost
+
+$0/month incremental cloud cost for this repository-only scaffold (existing
+CI runners and local containers, no deployment). Shared deployment costs
+are TBD.
+
+## Operations
+
+Run the monolith's existing migration before starting either runtime against
+shared MySQL. Configure AppInfo via `SPRING_DATASOURCE_URL`,
+`SPRING_DATASOURCE_USERNAME`, and `SPRING_DATASOURCE_PASSWORD`; leave
+`SPRING_LIQUIBASE_ENABLED` off. To bootstrap a separate empty, disposable
+fixture instead, enable it explicitly using a fixture migrator with DDL
+privileges; disable it for subsequent reader runs.
+
+```sh
+mvn clean verify
+mvn -f services/pom.xml clean verify
+docker build -t snowman:local .
+docker build -t app-info-service:local services/app-info-service
+bash services/app-info-service/container-smoke.sh
+```
+
+The smoke uses the running monolith and AppInfo against the same synthetic
+MySQL row with a non-default ID and version. It compares the status, JSON media
+type and full JSON body, and checks AppInfo's health probes. The service reactor
+also runs the standalone Liquibase fixture against an in-memory database. In
+case of Docker Hub throttling, use the matching pinned library images on
+`mirror.gcr.io/library/` (AppInfo build argument `JAVA_IMAGE`, smoke variable
+`MYSQL_IMAGE`).
+
+The Snowman application owner coordinates release and rollback. Follow the
+[migration roadmap](../migration/microservices-roadmap.md) for the gateway
+rehearsal. Because AB-671 moves no traffic, stop AppInfo to roll back this
+scaffold without restoring the database. Shared owners, on-call rotation,
+dashboards and alerts are TBD before rollout.
+
+## Policy exceptions requested
+
+None.

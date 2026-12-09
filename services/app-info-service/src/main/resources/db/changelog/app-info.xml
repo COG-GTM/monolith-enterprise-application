@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<databaseChangeLog
+    xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+    xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+    xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog https://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-4.0.xsd">
+
+    <changeSet id="app-info-local-001" author="snowman">
+        <preConditions onFail="HALT">
+            <not>
+                <tableExists tableName="app_info"/>
+            </not>
+        </preConditions>
+        <createTable tableName="app_info">
+            <column name="id" type="INT"/>
+            <column name="version" type="VARCHAR(20)"/>
+        </createTable>
+        <insert tableName="app_info">
+            <column name="id" valueNumeric="1"/>
+            <column name="version" value="1.0.0"/>
+        </insert>
+    </changeSet>
+</databaseChangeLog>
