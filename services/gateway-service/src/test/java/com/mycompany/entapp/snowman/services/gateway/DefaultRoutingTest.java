@@ -102,4 +102,20 @@ class DefaultRoutingTest extends GatewayTestSupport {
         assertThat(MONOLITH.requests).singleElement()
                 .satisfies(forwarded -> assertThat(forwarded.header("X-Correlation-Id")).isEqualTo(id.get()));
     }
+
+    @Test
+    void putFormBodiesStayInTheBody() throws Exception {
+        byte[] body = "title=Snow&clientId=1".getBytes(StandardCharsets.UTF_8);
+        var response = send(get("/project/create")
+                .header("Authorization", "Bearer local.synthetic.operator")
+                .header("Content-Type", "application/x-www-form-urlencoded")
+                .PUT(HttpRequest.BodyPublishers.ofByteArray(body)));
+
+        assertThat(response.statusCode()).isEqualTo(200);
+        assertThat(MONOLITH.requests).singleElement().satisfies(forwarded -> {
+            assertThat(forwarded.method()).isEqualTo("PUT");
+            assertThat(forwarded.rawBody()).isEqualTo(body);
+            assertThat(forwarded.query()).isNull();
+        });
+    }
 }
