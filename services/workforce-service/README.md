@@ -15,7 +15,8 @@ does not enter the domain.
 
 ## Build and smoke
 
-From the repository root with JDK 21 and Docker:
+From the repository root with JDK 21. The smoke check requires Docker, `curl`
+and `jq`:
 
 ```sh
 mvn -f services/pom.xml -pl workforce-service -am clean verify
