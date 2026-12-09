@@ -37,8 +37,9 @@ in the services reactor:
 - The gateway strips `Authorization` before calling the service and adds
   `X-Content-Type-Options: nosniff` to service responses to keep header
   parity with the monolith. `X-Correlation-Id` is propagated.
-- Rollback is a configuration flip: set the route to `false` and restart the
-  gateway. No data, schema or broker change is involved.
+- Rollback is a configuration flip: set the route to `false` and recreate the
+  gateway (`docker compose up -d --no-deps gateway`; `restart` keeps the old
+  environment). No data, schema or broker change is involved.
 
 ## Alternatives considered
 
@@ -76,7 +77,7 @@ flowchart LR
   closed. Rollback restores the monolith-only path.
 - Latency: an enabled route costs one extra monolith call per request.
   Budget and SLOs are TBD before shared rollout.
-- RPO/RTO: no persisted state. Route rollback RTO is one gateway restart;
+- RPO/RTO: no persisted state. Route rollback RTO is one gateway recreate;
   a shared-environment target is TBD.
 - Peak load and scaling: the gateway is stateless; capacity targets are TBD
   before shared rollout.
