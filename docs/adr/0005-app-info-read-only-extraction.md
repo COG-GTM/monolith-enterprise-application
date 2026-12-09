@@ -21,8 +21,8 @@ We will run AppInfo independently on JDK 21 and Spring Boot, load the same
 startup snapshot through a `SELECT`-only MySQL identity, and preserve the
 successful HTTP read contract. The monolith remains the sole migrator of the
 shared schema. AppInfo ships a Liquibase changelog only for a fresh, disposable
-fixture database; it is disabled by default, must be explicitly enabled and
-halts if the fixture table already exists before its changeset runs. No route
+fixture database; it is disabled by default and must be explicitly enabled.
+The changeset skips table creation and seeding if `app_info` already exists. No route
 switch or new ingress is included in AB-671.
 
 ## Alternatives considered
