@@ -13,7 +13,7 @@ import com.sun.net.httpserver.Headers;
 import com.sun.net.httpserver.HttpServer;
 
 final class FakeUpstream {
-    record Received(String method, String path, String query, Headers headers, String body) {
+    record Received(String method, String path, String query, Headers headers, String body, byte[] rawBody) {
         String header(String name) {
             return headers.getFirst(name);
         }
@@ -33,9 +33,9 @@ final class FakeUpstream {
         }
         server.createContext("/", exchange -> {
             var uri = exchange.getRequestURI();
+            var raw = exchange.getRequestBody().readAllBytes();
             var received = new Received(exchange.getRequestMethod(), uri.getRawPath(), uri.getRawQuery(),
-                    new Headers(exchange.getRequestHeaders()),
-                    new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
+                    new Headers(exchange.getRequestHeaders()), new String(raw, StandardCharsets.UTF_8), raw);
             requests.add(received);
             var reply = responder.apply(received);
             reply.headers().forEach(exchange.getResponseHeaders()::set);

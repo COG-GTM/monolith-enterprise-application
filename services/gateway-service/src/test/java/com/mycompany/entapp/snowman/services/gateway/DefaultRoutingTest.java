@@ -3,6 +3,7 @@ package com.mycompany.entapp.snowman.services.gateway;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import java.net.http.HttpRequest;
+import java.nio.charset.StandardCharsets;
 
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -73,5 +74,32 @@ class DefaultRoutingTest extends GatewayTestSupport {
         send(get("/actuator/health").header("Authorization", "Bearer local.synthetic.operator"));
 
         assertThat(MONOLITH.requests).singleElement().satisfies(r -> assertThat(r.path()).isEqualTo("/actuator/health"));
+    }
+
+    @Test
+    void formBodiesAreForwardedByteForByte() throws Exception {
+        byte[] body = "name=caf\u00e9&role=dev".getBytes(StandardCharsets.ISO_8859_1);
+        var response = send(get("/employee/create?source=form&tag=a%26b")
+                .header("Authorization", "Bearer local.synthetic.operator")
+                .header("Content-Type", "application/x-www-form-urlencoded; charset=ISO-8859-1")
+                .POST(HttpRequest.BodyPublishers.ofByteArray(body)));
+
+        assertThat(response.statusCode()).isEqualTo(200);
+        assertThat(MONOLITH.requests).singleElement().satisfies(forwarded -> {
+            assertThat(forwarded.rawBody()).isEqualTo(body);
+            assertThat(forwarded.query().split("&")).containsExactlyInAnyOrder("source=form", "tag=a%26b");
+            assertThat(forwarded.header("Content-Type"))
+                    .isEqualTo("application/x-www-form-urlencoded; charset=ISO-8859-1");
+        });
+    }
+
+    @Test
+    void generatedCorrelationIdIsSentToTheMonolith() throws Exception {
+        var response = send(get("/health").header("Authorization", "Bearer local.synthetic.operator"));
+
+        var id = response.headers().firstValue("X-Correlation-Id");
+        assertThat(id).isPresent();
+        assertThat(MONOLITH.requests).singleElement()
+                .satisfies(forwarded -> assertThat(forwarded.header("X-Correlation-Id")).isEqualTo(id.get()));
     }
 }
