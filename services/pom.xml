@@ -15,5 +15,8 @@
     <modules>
         <module>service-parent</module>
         <module>service-commons</module>
+        <module>user-service</module>
+        <module>workforce-service</module>
+        <module>client-project-service</module>
     </modules>
 </project>
