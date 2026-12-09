@@ -112,8 +112,8 @@ docker compose up -d --wait app-info-service
 APP_INFO_ROUTE_ENABLED=true docker compose up -d --wait --no-deps gateway
 [ "$(docker compose exec -T gateway printenv APP_INFO_ROUTE_ENABLED)" = true ] &&
 auth='Authorization: Bearer local.synthetic.operator' &&
-direct=$(curl -fsS -H "$auth" http://127.0.0.1:8090/app/info) &&
-  routed=$(curl -fsS -H "$auth" http://127.0.0.1:8080/app/info) &&
+direct=$(curl -fsS -H "$auth" http://127.0.0.1:${MONOLITH_PORT:-8090}/app/info) &&
+  routed=$(curl -fsS -H "$auth" http://127.0.0.1:${GATEWAY_PORT:-8080}/app/info) &&
   [ "$direct" = "$routed" ] && echo "cutover OK"
 ```
 
