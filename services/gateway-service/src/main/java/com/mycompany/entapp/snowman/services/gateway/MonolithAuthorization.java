@@ -56,9 +56,8 @@ final class MonolithAuthorization {
             if (status != null && RELAYED.contains(status.value())) {
                 LOG.info("event=gateway_access route={} outcome={} status={}", routeId,
                         status.value() == 406 ? "not_acceptable" : "denied", status.value());
-                return ServerResponse.status(status)
-                        .headers(headers -> headers.addAll(decision.headers()))
-                        .body(decision.body());
+                var relayed = ServerResponse.status(status).headers(headers -> headers.addAll(decision.headers()));
+                return decision.body().length == 0 ? relayed.build() : relayed.body(decision.body());
             }
             LOG.warn("event=gateway_access route={} outcome=unavailable status=503", routeId);
             return ServerResponse.status(HttpStatus.SERVICE_UNAVAILABLE).headers(headers -> {

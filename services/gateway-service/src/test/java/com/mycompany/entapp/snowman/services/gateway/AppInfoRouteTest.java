@@ -71,6 +71,7 @@ class AppInfoRouteTest extends GatewayTestSupport {
 
         assertThat(response.statusCode()).isEqualTo(403);
         assertThat(response.body()).isEmpty();
+        assertThat(response.headers().firstValue("Content-Type")).isEmpty();
         assertThat(APP_INFO.requests).isEmpty();
     }
 
