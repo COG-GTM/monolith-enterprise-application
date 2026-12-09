@@ -104,12 +104,14 @@ Every path goes to the monolith while `APP_INFO_ROUTE_ENABLED=false` (the
 default). To send `GET /app/info` to AppInfo, confirm AppInfo is ready, then
 recreate only the gateway and check that an authorized read through it
 matches the monolith. The gateway's own health check does not cover AppInfo,
-so a successful `up` alone does not prove the cutover:
+so a successful `up` alone does not prove the cutover, and a matching read
+alone does not prove the route is on (the monolith serves it otherwise):
 
 ```sh
 docker compose up -d --wait app-info-service
 APP_INFO_ROUTE_ENABLED=true docker compose up -d --wait --no-deps gateway
-auth='Authorization: Bearer local.synthetic.operator'
+[ "$(docker compose exec -T gateway printenv APP_INFO_ROUTE_ENABLED)" = true ] &&
+auth='Authorization: Bearer local.synthetic.operator' &&
 direct=$(curl -fsS -H "$auth" http://127.0.0.1:8090/app/info) &&
   routed=$(curl -fsS -H "$auth" http://127.0.0.1:8080/app/info) &&
   [ "$direct" = "$routed" ] && echo "cutover OK"
