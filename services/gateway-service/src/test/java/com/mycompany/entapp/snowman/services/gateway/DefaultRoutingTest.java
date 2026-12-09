@@ -1,0 +1,77 @@
+package com.mycompany.entapp.snowman.services.gateway;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+import java.net.http.HttpRequest;
+
+import org.junit.jupiter.api.Test;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
+
+@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
+        properties = "management.server.port=0")
+class DefaultRoutingTest extends GatewayTestSupport {
+
+    @DynamicPropertySource
+    static void upstreams(DynamicPropertyRegistry registry) {
+        registry.add("snowman.gateway.monolith-uri", MONOLITH::uri);
+        registry.add("snowman.gateway.routes.app-info.uri", APP_INFO::uri);
+    }
+
+    @Test
+    void forwardsEveryPathToTheMonolithUnchanged() throws Exception {
+        var response = send(get("/employee/7?verbose=true").header("Authorization", "Bearer local.synthetic.operator"));
+
+        assertThat(response.statusCode()).isEqualTo(200);
+        assertThat(response.body()).isEqualTo("monolith GET /employee/7?verbose=true ");
+        assertThat(response.headers().firstValue("Cache-Control")).hasValue("no-store");
+        assertThat(response.headers().firstValue("X-Content-Type-Options")).hasValue("nosniff");
+        assertThat(MONOLITH.requests).singleElement()
+                .satisfies(r -> assertThat(r.header("Authorization")).isEqualTo("Bearer local.synthetic.operator"));
+    }
+
+    @Test
+    void forwardsBodiesAndMethods() throws Exception {
+        var response = send(get("/user/create").header("Authorization", "Bearer local.synthetic.operator")
+                .header("Content-Type", "application/json")
+                .POST(HttpRequest.BodyPublishers.ofString("{\"name\":\"a\"}")));
+
+        assertThat(response.statusCode()).isEqualTo(200);
+        assertThat(response.body()).isEqualTo("monolith POST /user/create {\"name\":\"a\"}");
+    }
+
+    @Test
+    void passesMonolithRejectionsThroughUnchanged() throws Exception {
+        var response = send(get("/employee/7"));
+
+        assertThat(response.statusCode()).isEqualTo(401);
+        assertThat(response.headers().firstValue("WWW-Authenticate")).hasValue("Bearer");
+    }
+
+    @Test
+    void appInfoStaysOnTheMonolithWhileTheRouteIsDisabled() throws Exception {
+        var response = send(get("/app/info").header("Authorization", "Bearer local.synthetic.operator"));
+
+        assertThat(response.statusCode()).isEqualTo(200);
+        assertThat(response.body()).isEqualTo(MONOLITH_APP_INFO);
+        assertThat(MONOLITH.requests).hasSize(1);
+        assertThat(APP_INFO.requests).isEmpty();
+    }
+
+    @Test
+    void redirectsArePassedToTheCallerNotFollowed() throws Exception {
+        var response = send(get("/redirect").header("Authorization", "Bearer local.synthetic.operator"));
+
+        assertThat(response.statusCode()).isEqualTo(302);
+        assertThat(response.headers().firstValue("Location")).hasValue("/elsewhere");
+        assertThat(MONOLITH.requests).hasSize(1);
+    }
+
+    @Test
+    void gatewayActuatorIsNotServedOnTheTrafficPort() throws Exception {
+        send(get("/actuator/health").header("Authorization", "Bearer local.synthetic.operator"));
+
+        assertThat(MONOLITH.requests).singleElement().satisfies(r -> assertThat(r.path()).isEqualTo("/actuator/health"));
+    }
+}

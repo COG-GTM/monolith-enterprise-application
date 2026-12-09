@@ -1,0 +1,44 @@
+name: Snowman gateway compose smoke
+
+on:
+  pull_request:
+  push:
+    branches:
+      - master
+      - devin/ab-microservices-scaffold
+
+permissions:
+  contents: read
+
+jobs:
+  compose-smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+          cache-dependency-path: |
+            pom.xml
+            services/**/pom.xml
+      - name: Build and test the services reactor, including the gateway
+        run: mvn -B -ntp -f services/pom.xml clean verify
+      - name: Build the monolith, service and gateway images
+        run: bash scripts/compose-build-images.sh ci
+      - name: Pull the pinned infrastructure images
+        run: |
+          mysql=mysql:8.0@sha256:7dcddc01f13bab2f15cde676d44d01f61fc9f99fe7785e86196dfc07d358ae2b
+          broker=apache/activemq-classic:5.18.7@sha256:65814d0a18a16bef9096ce7829fcb27e501e281e0ef1064857b9eded4927508c
+          if ! docker pull -q "$mysql"; then
+            docker pull -q "mirror.gcr.io/library/$mysql"
+            echo "MYSQL_IMAGE=mirror.gcr.io/library/$mysql" >> "$GITHUB_ENV"
+          fi
+          if ! docker pull -q "$broker"; then
+            docker pull -q "mirror.gcr.io/$broker"
+            echo "BROKER_IMAGE=mirror.gcr.io/$broker" >> "$GITHUB_ENV"
+          fi
+      - name: Run the gateway compose smoke
+        run: bash scripts/compose-smoke.sh ci
