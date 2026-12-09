@@ -24,7 +24,6 @@ import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ProblemDetail;
-import org.springframework.http.server.ServletServerHttpRequest;
 import org.springframework.web.ErrorResponse;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestHeader;
@@ -36,7 +35,8 @@ import org.springframework.web.server.ResponseStatusException;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-@SpringBootTest(classes = ServiceCommonsTest.Fixture.class, webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
+@SpringBootTest(classes = ServiceCommonsTest.Fixture.class,
+        webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = "server.address=127.0.0.1")
 @ExtendWith(OutputCaptureExtension.class)
 class ServiceCommonsTest {
     private static final String HEADER = "X-Correlation-Id";
@@ -137,7 +137,7 @@ class ServiceCommonsTest {
 
         @GetMapping("/forward")
         String forward(HttpServletRequest request) {
-            URI target = new ServletServerHttpRequest(request).getURI().resolve("/echo");
+            URI target = URI.create("http://127.0.0.1:" + request.getLocalPort() + "/echo");
             LOG.info("fixture outbound call");
             return restClient.get().uri(target).retrieve().body(String.class) + ","
                     + restTemplateBuilder.build().getForObject(target, String.class);
