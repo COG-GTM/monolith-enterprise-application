@@ -1,0 +1,26 @@
+name: Snowman services build
+
+on:
+  pull_request:
+  push:
+    branches:
+      - master
+      - devin/ab-microservices-scaffold
+
+permissions:
+  contents: read
+
+jobs:
+  services:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+          cache-dependency-path: 'services/**/pom.xml'
+      - name: Build and test the services reactor
+        run: mvn -B -ntp -f services/pom.xml clean verify
