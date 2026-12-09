@@ -10,6 +10,7 @@ import org.springframework.core.annotation.AnnotatedElementUtils;
 import org.springframework.core.annotation.Order;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ProblemDetail;
+import org.springframework.http.ResponseEntity;
 import org.springframework.web.ErrorResponse;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.ResponseStatus;
@@ -22,20 +23,22 @@ class ServiceProblemDetails extends ResponseEntityExceptionHandler {
     private static final Logger LOG = LoggerFactory.getLogger(ServiceProblemDetails.class);
 
     @ExceptionHandler(Exception.class)
-    ProblemDetail handleUnexpectedException(Exception exception) {
+    ResponseEntity<ProblemDetail> handleUnexpectedException(Exception exception) {
         var visited = Collections.newSetFromMap(new IdentityHashMap<Throwable, Boolean>());
         for (Throwable cause = exception; cause != null && visited.add(cause); cause = cause.getCause()) {
             if (cause instanceof ErrorResponse error) {
-                return ProblemDetail.forStatus(error.getStatusCode());
+                var status = error.getStatusCode();
+                return new ResponseEntity<>(ProblemDetail.forStatus(status), error.getHeaders(), status);
             }
             ResponseStatus responseStatus = AnnotatedElementUtils.findMergedAnnotation(
                     cause.getClass(), ResponseStatus.class);
             if (responseStatus != null) {
-                return ProblemDetail.forStatus(responseStatus.code());
+                return ResponseEntity.status(responseStatus.code()).body(ProblemDetail.forStatus(responseStatus.code()));
             }
         }
 
         LOG.error("Unhandled request failure ({})", exception.getClass().getName());
-        return ProblemDetail.forStatusAndDetail(HttpStatus.INTERNAL_SERVER_ERROR, "An unexpected error occurred.");
+        return ResponseEntity.internalServerError()
+                .body(ProblemDetail.forStatusAndDetail(HttpStatus.INTERNAL_SERVER_ERROR, "An unexpected error occurred."));
     }
 }

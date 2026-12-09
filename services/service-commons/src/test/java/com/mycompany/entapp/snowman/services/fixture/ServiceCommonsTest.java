@@ -25,6 +25,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ProblemDetail;
 import org.springframework.web.ErrorResponse;
+import org.springframework.web.HttpRequestMethodNotSupportedException;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestParam;
@@ -108,6 +109,7 @@ class ServiceCommonsTest {
                 "direct-annotation", HttpStatus.NOT_FOUND,
                 "wrapped-annotation", HttpStatus.NOT_FOUND,
                 "wrapped-error-response", HttpStatus.FORBIDDEN,
+                "wrapped-method-not-allowed", HttpStatus.METHOD_NOT_ALLOWED,
                 "wrapped-response-status", HttpStatus.CONFLICT
         );
         for (var expectation : expectations.entrySet()) {
@@ -115,6 +117,9 @@ class ServiceCommonsTest {
             assertThat(response.getStatusCode()).isEqualTo(expectation.getValue());
             assertThat(response.getHeaders().getContentType()).isEqualTo(MediaType.APPLICATION_PROBLEM_JSON);
             assertThat(json.readTree(response.getBody()).path("status").asInt()).isEqualTo(expectation.getValue().value());
+            if (expectation.getValue() == HttpStatus.METHOD_NOT_ALLOWED) {
+                assertThat(response.getHeaders().getAllow()).containsExactlyInAnyOrder(HttpMethod.POST, HttpMethod.PUT);
+            }
         }
     }
 
@@ -164,6 +169,8 @@ class ServiceCommonsTest {
                 case "direct-annotation" -> throw new MissingRecord();
                 case "wrapped-annotation" -> throw new IllegalStateException(new MissingRecord());
                 case "wrapped-error-response" -> throw new IllegalStateException(new ForbiddenRecord());
+                case "wrapped-method-not-allowed" -> throw new IllegalStateException(
+                        new HttpRequestMethodNotSupportedException("GET", new String[]{"POST", "PUT"}));
                 case "wrapped-response-status" -> throw new IllegalStateException(
                         new IllegalArgumentException(new ResponseStatusException(HttpStatus.CONFLICT)));
                 default -> throw new IllegalArgumentException();
