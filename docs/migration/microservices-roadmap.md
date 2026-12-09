@@ -102,17 +102,20 @@ and so on. Stop with `docker compose down -v`.
 
 Every path goes to the monolith while `APP_INFO_ROUTE_ENABLED=false` (the
 default). To send `GET /app/info` to AppInfo, confirm AppInfo is ready, then
-recreate only the gateway and check one authorized read through it. The
-gateway's own health check does not cover AppInfo, so a successful `up` alone
-does not prove the cutover:
+recreate only the gateway and check that an authorized read through it
+matches the monolith. The gateway's own health check does not cover AppInfo,
+so a successful `up` alone does not prove the cutover:
 
 ```sh
 docker compose up -d --wait app-info-service
 APP_INFO_ROUTE_ENABLED=true docker compose up -d --wait --no-deps gateway
-curl -fsS -H 'Authorization: Bearer local.synthetic.operator' http://127.0.0.1:8080/app/info
+auth='Authorization: Bearer local.synthetic.operator'
+diff <(curl -fsS -H "$auth" http://127.0.0.1:8090/app/info) \
+     <(curl -fsS -H "$auth" http://127.0.0.1:8080/app/info)
 ```
 
-If the read fails, roll back as below.
+Both services cache `app_info` at startup, so a difference (or a failed read)
+means AppInfo is stale or down: roll back as below.
 
 The gateway first replays the caller's `Authorization` header to the
 monolith's `GET /app/info`; only a 2xx answer reaches AppInfo, and a 401,
