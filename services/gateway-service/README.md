@@ -16,8 +16,9 @@ request is proxied to the monolith unless an enabled service route matches.
 
 A service route matches one literal path for `GET` only. Before proxying, the
 gateway replays the caller's `Authorization` header as `GET
-<auth-check-path>` on the monolith and proxies only on 2xx; 401/403 are
-relayed unchanged and anything else returns 503. `Authorization` is removed
+<auth-check-path>` on the monolith and proxies only on 2xx; 401, 403 and 406
+(authorized, but the `Accept` header cannot be met) are relayed unchanged and
+anything else returns 503. `Authorization` is removed
 before the request reaches the service.
 
 ## Build and smoke

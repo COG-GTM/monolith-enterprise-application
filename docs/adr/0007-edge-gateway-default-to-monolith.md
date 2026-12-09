@@ -31,8 +31,8 @@ in the services reactor:
   off by default (`APP_INFO_ROUTE_ENABLED=false`).
 - Before a service route is proxied, the gateway replays the caller's
   `Authorization` header as `GET <auth-check-path>` on the monolith. Only a
-  2xx answer proxies the request; a monolith 401/403 is relayed verbatim;
-  any other answer, timeout (5 s) or connection failure returns 503. The
+  2xx answer proxies the request; a monolith 401, 403 or 406 (authorized,
+  but the `Accept` header cannot be met) is relayed verbatim; any other answer, timeout (5 s) or connection failure returns 503. The
   monolith therefore stays the single verifier of identity and roles.
 - The gateway strips `Authorization` before calling the service and adds
   `X-Content-Type-Options: nosniff` to service responses to keep header
