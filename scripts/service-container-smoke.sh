@@ -23,7 +23,13 @@ docker run -d --name "$container" -p "127.0.0.1::$port" "$image" >/dev/null
 base="http://$(docker port "$container" "$port/tcp")"
 
 probe() {
-    curl -fsS --max-time 2 "$base$1" | jq -e '.status == "UP"' >/dev/null
+    local response body
+    response=$(curl -sS --max-time 2 -w '\n%{http_code}' "$base$1") || return 1
+    [[ "${response##*$'\n'}" == 200 ]] || return 1
+    body=${response%$'\n'*}
+    jq -es 'length == 1 and (.[0] | type == "object" and .status == "UP")' <<<"$body" >/dev/null &&
+        jq --stream -es '[.[] | select(length == 2 and .[0][0] == "status")] == [[["status"], "UP"]]' \
+            <<<"$body" >/dev/null
 }
 
 for ((attempt = 0; attempt < 30; attempt++)); do
