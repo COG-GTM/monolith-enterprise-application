@@ -27,6 +27,9 @@ final class MonolithAuthorization {
 
     private static final List<String> DENIAL_HEADERS = List.of(HttpHeaders.CONTENT_TYPE, HttpHeaders.CACHE_CONTROL,
             HttpHeaders.PRAGMA, HttpHeaders.EXPIRES, HttpHeaders.WWW_AUTHENTICATE, "X-Content-Type-Options");
+    // Accept and Accept-Charset select the monolith's error body format for a relayed denial.
+    private static final List<String> CHECK_HEADERS = List.of(HttpHeaders.AUTHORIZATION, HttpHeaders.ACCEPT,
+            HttpHeaders.ACCEPT_CHARSET);
     private static final int MAX_DENIAL_BODY = 8192;
 
     private final RestClient monolith;
@@ -43,7 +46,7 @@ final class MonolithAuthorization {
 
     HandlerFilterFunction<ServerResponse, ServerResponse> require(String routeId, String checkPath) {
         return (request, next) -> {
-            var decision = check(checkPath, request.headers().header(HttpHeaders.AUTHORIZATION));
+            var decision = check(checkPath, request.headers().asHttpHeaders());
             HttpStatusCode status = decision.status();
             if (status != null && status.is2xxSuccessful()) {
                 return next.handle(request);
@@ -62,11 +65,16 @@ final class MonolithAuthorization {
         };
     }
 
-    private Decision check(String checkPath, List<String> credentials) {
+    private Decision check(String checkPath, HttpHeaders incoming) {
         try {
             return monolith.get()
                     .uri(checkPath)
-                    .headers(headers -> credentials.forEach(value -> headers.add(HttpHeaders.AUTHORIZATION, value)))
+                    .headers(headers -> CHECK_HEADERS.forEach(name -> {
+                        var values = incoming.get(name);
+                        if (values != null) {
+                            headers.addAll(name, values);
+                        }
+                    }))
                     .exchange((check, response) -> {
                         var status = response.getStatusCode();
                         if (status.is2xxSuccessful()) {

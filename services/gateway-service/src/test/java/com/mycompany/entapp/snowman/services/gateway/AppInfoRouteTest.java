@@ -94,7 +94,8 @@ class AppInfoRouteTest extends GatewayTestSupport {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"/app/info/", "/app/info/extra", "/app/infox", "/app"})
+    @ValueSource(strings = {"/app/info/", "/app/info/extra", "/app/infox", "/app", "/app/info;v=1",
+            "/app;v=1/info", "/app/%69nfo"})
     void onlyTheExactPathIsRouted(String path) throws Exception {
         send(get(path).header("Authorization", "Bearer local.synthetic.operator"));
 
@@ -107,6 +108,18 @@ class AppInfoRouteTest extends GatewayTestSupport {
         var response = send(get("/employee/7").header("Authorization", "Bearer local.synthetic.operator"));
 
         assertThat(response.body()).isEqualTo("monolith GET /employee/7 ");
+        assertThat(APP_INFO.requests).isEmpty();
+    }
+
+    @Test
+    void denialBodyFollowsTheCallersAcceptHeader() throws Exception {
+        send(get("/app/info").header("Authorization", "Bearer forged.token.value")
+                .header("Accept", "application/json").header("Accept-Charset", "utf-8"));
+
+        assertThat(MONOLITH.requests).singleElement().satisfies(check -> {
+            assertThat(check.header("Accept")).isEqualTo("application/json");
+            assertThat(check.header("Accept-Charset")).isEqualTo("utf-8");
+        });
         assertThat(APP_INFO.requests).isEmpty();
     }
 }

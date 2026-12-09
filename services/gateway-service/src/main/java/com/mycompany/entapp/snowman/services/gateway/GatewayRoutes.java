@@ -13,6 +13,7 @@ import org.springframework.context.annotation.Configuration;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpMethod;
 import org.springframework.web.client.RestClient;
+import org.springframework.web.servlet.function.RequestPredicate;
 import org.springframework.web.servlet.function.RequestPredicates;
 import org.springframework.web.servlet.function.RouterFunction;
 import org.springframework.web.servlet.function.ServerResponse;
@@ -35,7 +36,7 @@ class GatewayRoutes {
                 continue;
             }
             RouterFunction<ServerResponse> serviceRoute = route(id)
-                    .route(RequestPredicates.method(HttpMethod.GET).and(RequestPredicates.path(service.path())), http())
+                    .route(RequestPredicates.method(HttpMethod.GET).and(exactPath(service.path())), http())
                     .filter(authorization.require(id, service.authCheckPath()))
                     .before(removeRequestHeader(HttpHeaders.AUTHORIZATION))
                     .before(removeRequestHeader("X-Serverless-Authorization"))
@@ -50,5 +51,11 @@ class GatewayRoutes {
                 .before(uri(properties.monolithUri()))
                 .build();
         return routes == null ? monolith : routes.and(monolith);
+    }
+
+    // The monolith authorizes on the raw request URI, so matrix parameters, encoded characters or
+    // a trailing slash must not reach a service under the authorization of its literal path.
+    private static RequestPredicate exactPath(String path) {
+        return request -> path.equals(request.servletRequest().getRequestURI());
     }
 }
