@@ -19,5 +19,6 @@
         <module>user-service</module>
         <module>workforce-service</module>
         <module>client-project-service</module>
+        <module>gateway-service</module>
     </modules>
 </project>
