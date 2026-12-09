@@ -33,6 +33,13 @@ class GatewayPropertiesTest {
         assertThatIllegalArgumentException().isThrownBy(() -> new GatewayProperties(null, Duration.ofSeconds(1), null));
         assertThatIllegalArgumentException().isThrownBy(() ->
                 new GatewayProperties(URI.create("http://user:secret@monolith:8090"), Duration.ofSeconds(1), null));
+        assertThatIllegalArgumentException().isThrownBy(() ->
+                new GatewayProperties(URI.create("http://monolith:8090/snowman"), Duration.ofSeconds(1), null));
+        assertThatIllegalArgumentException().isThrownBy(() ->
+                properties(new GatewayProperties.ServiceRoute(true, "/app/info", URI.create("http://app-info:8091/v1"),
+                        "/app/info")));
+        assertThatNoException().isThrownBy(() ->
+                new GatewayProperties(URI.create("http://monolith:8090/"), Duration.ofSeconds(1), null));
     }
 
     private static GatewayProperties properties(GatewayProperties.ServiceRoute route) {

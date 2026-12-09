@@ -37,8 +37,11 @@ record GatewayProperties(URI monolithUri, @DefaultValue("5s") Duration authCheck
 
     private static void requireAbsoluteHttp(String name, URI uri) {
         if (uri == null || uri.getHost() == null || uri.getUserInfo() != null
-                || !("http".equals(uri.getScheme()) || "https".equals(uri.getScheme()))) {
-            throw new IllegalArgumentException(name + " must be an absolute http(s) URI without credentials");
+                || !("http".equals(uri.getScheme()) || "https".equals(uri.getScheme()))
+                || !(uri.getRawPath() == null || uri.getRawPath().isEmpty() || "/".equals(uri.getRawPath()))
+                || uri.getRawQuery() != null || uri.getRawFragment() != null) {
+            // The proxy keeps the caller's path, so a path prefix on the target would be dropped.
+            throw new IllegalArgumentException(name + " must be an absolute http(s) origin without credentials or path");
         }
     }
 
