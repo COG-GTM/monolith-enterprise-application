@@ -60,7 +60,9 @@ services:
     entrypoint: ["sh", "-c"]
     command:
       - |
-        pw=$$(printf '%s' "$$APP_INFO_DB_PASSWORD" | sed -e 's/\\/\\\\/g' -e "s/'/''/g")
+        # The trailing "." keeps $$(...) from stripping trailing newlines from the password.
+        pw=$$(printf '%s.' "$$APP_INFO_DB_PASSWORD" | sed -e 's/\\/\\\\/g' -e "s/'/''/g")
+        pw=$${pw%.}
         # SQL goes over stdin (printf is a shell builtin) so the password is not in process arguments.
         printf "CREATE USER IF NOT EXISTS 'appinfo'@'%%' IDENTIFIED BY '%s';
         ALTER USER 'appinfo'@'%%' IDENTIFIED BY '%s';
