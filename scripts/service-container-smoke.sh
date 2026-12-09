@@ -39,5 +39,6 @@ for path in /actuator/health /actuator/health/liveness /actuator/health/readines
 done
 
 [[ "$(curl -sS --max-time 2 -o /dev/null -w '%{http_code}' "$base/")" == 404 ]]
+[[ "$(curl -sS --max-time 2 -o /dev/null -w '%{http_code}' "$base/actuator")" == 404 ]]
 [[ "$(curl -sS --max-time 2 -o /dev/null -w '%{http_code}' "$base/actuator/info")" == 404 ]]
-printf '%s / and /actuator/info: 404\n' "$image"
+printf '%s /, /actuator and /actuator/info: 404\n' "$image"
