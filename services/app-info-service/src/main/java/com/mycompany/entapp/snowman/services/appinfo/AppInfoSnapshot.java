@@ -1,5 +1,7 @@
 package com.mycompany.entapp.snowman.services.appinfo;
 
+import java.util.HashMap;
+import java.util.Map;
 import java.util.Optional;
 
 import org.springframework.boot.actuate.health.Health;
@@ -14,9 +16,11 @@ class AppInfoSnapshot implements HealthIndicator {
     private final Optional<AppInfo> entry;
 
     AppInfoSnapshot(JdbcTemplate jdbc) {
-        var rows = jdbc.query("SELECT id, version FROM app_info",
-                (rs, row) -> new AppInfo(rs.getInt("id"), rs.getString("version")));
-        entry = rows.size() == 1 ? Optional.of(rows.getFirst()) : Optional.empty();
+        Map<Integer, AppInfo> byId = new HashMap<>();
+        jdbc.query("SELECT id, version FROM app_info",
+                (rs, row) -> new AppInfo(rs.getInt("id"), rs.getString("version")))
+                .forEach(info -> byId.put(info.id(), info));
+        entry = byId.size() == 1 ? Optional.of(byId.values().iterator().next()) : Optional.empty();
     }
 
     Optional<AppInfo> singleEntry() {

@@ -12,7 +12,8 @@ AB-671 introduces the first independently runnable service (ARB T1) while
 keeping the monolith and its data source unchanged. The monolith serves
 `GET /app/info` from a startup snapshot of `app_info`. An authorized read
 returns HTTP 200 and JSON with a numeric `id` and string `version` from the
-single record, rather than from build metadata. The seeded response is
+startup snapshot, rather than from build metadata. Exactly one distinct ID
+is required, and the last row read for each ID wins. The seeded response is
 `{"id":1,"version":"1.0.0"}`.
 
 ## Decision
@@ -52,8 +53,8 @@ flowchart LR
 
 Availability must not regress on the monolith. Service liveness and readiness
 are exposed via Actuator; readiness checks database connectivity and requires
-exactly one row in the startup snapshot. Target SLOs, latency budget, peak load and scaling
-limits are TBD before a shared rollout. There is no new shared data to restore
+exactly one distinct ID in the startup snapshot. Target SLOs, latency budget,
+peak load and scaling limits are TBD before a shared rollout. There is no new shared data to restore
 or reconcile (RPO unchanged); route rollback time is TBD in the gateway
 rehearsal. No active traffic is moved by this change.
 
