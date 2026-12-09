@@ -122,4 +122,22 @@ class AppInfoRouteTest extends GatewayTestSupport {
         });
         assertThat(APP_INFO.requests).isEmpty();
     }
+
+    @Test
+    void unacceptableMediaTypeIsRelayedNotAnOutage() throws Exception {
+        var response = send(get("/app/info").header("Authorization", "Bearer local.synthetic.operator")
+                .header("Accept", "image/png"));
+
+        assertThat(response.statusCode()).isEqualTo(406);
+        assertThat(response.body()).isEqualTo(NOT_ACCEPTABLE_BODY);
+        assertThat(APP_INFO.requests).isEmpty();
+    }
+
+    @Test
+    void serviceResponseCarriesOneCorrelationId() throws Exception {
+        var response = send(get("/app/info").header("Authorization", "Bearer local.synthetic.operator")
+                .header("X-Correlation-Id", "smoke-2"));
+
+        assertThat(response.headers().allValues("X-Correlation-Id")).containsExactly("smoke-2");
+    }
 }

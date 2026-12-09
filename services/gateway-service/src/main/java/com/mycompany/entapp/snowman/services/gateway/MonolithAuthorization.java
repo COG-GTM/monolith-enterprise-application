@@ -30,6 +30,8 @@ final class MonolithAuthorization {
     // Accept and Accept-Charset select the monolith's error body format for a relayed denial.
     private static final List<String> CHECK_HEADERS = List.of(HttpHeaders.AUTHORIZATION, HttpHeaders.ACCEPT,
             HttpHeaders.ACCEPT_CHARSET);
+    // 406 means the caller was authorized but cannot accept the response; relay it like the monolith.
+    private static final List<Integer> RELAYED = List.of(401, 403, 406);
     private static final int MAX_DENIAL_BODY = 8192;
 
     private final RestClient monolith;
@@ -51,8 +53,9 @@ final class MonolithAuthorization {
             if (status != null && status.is2xxSuccessful()) {
                 return next.handle(request);
             }
-            if (status != null && (status.value() == 401 || status.value() == 403)) {
-                LOG.info("event=gateway_access route={} outcome=denied status={}", routeId, status.value());
+            if (status != null && RELAYED.contains(status.value())) {
+                LOG.info("event=gateway_access route={} outcome={} status={}", routeId,
+                        status.value() == 406 ? "not_acceptable" : "denied", status.value());
                 return ServerResponse.status(status)
                         .headers(headers -> headers.addAll(decision.headers()))
                         .body(decision.body());

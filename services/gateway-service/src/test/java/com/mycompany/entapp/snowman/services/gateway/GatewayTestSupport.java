@@ -12,12 +12,14 @@ import org.springframework.boot.test.web.server.LocalServerPort;
 
 abstract class GatewayTestSupport {
     static final String MONOLITH_APP_INFO = "{\"id\":1,\"source\":\"monolith\"}";
+    static final String NOT_ACCEPTABLE_BODY = "{\"status\":406,\"message\":\"Request failed\"}";
     static final String DENIAL_BODY = "<html><body>Request failed (HTTP 401).</body></html>";
     static final String SERVICE_APP_INFO = "{\"id\":1,\"source\":\"app-info-service\"}";
 
     static final FakeUpstream MONOLITH = new FakeUpstream(GatewayTestSupport::monolith);
     static final FakeUpstream APP_INFO = new FakeUpstream(request -> new FakeUpstream.Reply(200,
-            Map.of("Content-Type", "application/json", "Cache-Control", "no-store"), SERVICE_APP_INFO));
+            Map.of("Content-Type", "application/json", "Cache-Control", "no-store",
+                    "X-Correlation-Id", String.valueOf(request.header("X-Correlation-Id"))), SERVICE_APP_INFO));
 
     private static final HttpClient CLIENT = HttpClient.newHttpClient();
 
@@ -47,7 +49,9 @@ abstract class GatewayTestSupport {
         return switch (authorization) {
             case "Bearer local.synthetic.unprivileged" -> new FakeUpstream.Reply(403, protectedHeaders, "");
             case "Bearer verifier.unavailable" -> new FakeUpstream.Reply(503, protectedHeaders, "");
-            case "Bearer local.synthetic.operator" -> request.path().equals("/redirect")
+            case "Bearer local.synthetic.operator" -> "image/png".equals(request.header("Accept"))
+                    ? new FakeUpstream.Reply(406, Map.of("Content-Type", "application/json"), NOT_ACCEPTABLE_BODY)
+                    : request.path().equals("/redirect")
                     ? new FakeUpstream.Reply(302, Map.of("Location", "/elsewhere"), "")
                     : request.path().equals("/app/info")
                     ? new FakeUpstream.Reply(200, Map.of("Content-Type", "application/json",

@@ -11,6 +11,7 @@ import org.springframework.cloud.gateway.server.mvc.handler.RestClientProxyExcha
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.core.Ordered;
+import org.springframework.http.HttpHeaders;
 import org.springframework.web.client.RestClient;
 
 /**
@@ -37,6 +38,17 @@ class GatewayProxy {
         var registration = new FilterRegistrationBean<>(new RawFormBodyFilter());
         registration.setOrder(Ordered.HIGHEST_PRECEDENCE + 10);
         return registration;
+    }
+
+    // CorrelationIdFilter already set the gateway's own X-Correlation-Id on the response.
+    @Bean
+    HttpHeadersFilter.ResponseHttpHeadersFilter dropUpstreamCorrelationId() {
+        return (headers, response) -> {
+            var copy = new HttpHeaders();
+            copy.putAll(headers);
+            copy.remove(CORRELATION_HEADER);
+            return copy;
+        };
     }
 
     @Bean
