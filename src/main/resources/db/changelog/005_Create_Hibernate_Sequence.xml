@@ -15,9 +15,7 @@
         <insert tableName="hibernate_sequence">
             <column name="next_val" valueNumeric="1000"/>
         </insert>
-        <rollback>
-            <dropTable tableName="hibernate_sequence"/>
-        </rollback>
+        <rollback/>
     </changeSet>
 
 </databaseChangeLog>
