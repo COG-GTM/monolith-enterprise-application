@@ -10,6 +10,7 @@ import com.mycompany.entapp.snowman.domain.service.EmployeeService;
 import com.mycompany.entapp.snowman.infrastructure.rest.mappers.EmployeeResourceMapper;
 import com.mycompany.entapp.snowman.infrastructure.rest.resources.EmployeeResource;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -25,7 +26,7 @@ public class EmployeeRestEndpoint {
     @Autowired
     private EmployeeService employeeService;
 
-    @RequestMapping(value = "/{employeeId}", method = RequestMethod.GET)
+    @RequestMapping(value = "/{employeeId}", method = RequestMethod.GET, produces = MediaType.APPLICATION_JSON_VALUE)
     public ResponseEntity<EmployeeResource> getEmployee(@PathVariable Integer employeeId) {
         Employee employee = employeeService.getEmployee(employeeId);
         EmployeeResource employeeResource = EmployeeResourceMapper.mapEmployeeToEmployeeResource(employee);

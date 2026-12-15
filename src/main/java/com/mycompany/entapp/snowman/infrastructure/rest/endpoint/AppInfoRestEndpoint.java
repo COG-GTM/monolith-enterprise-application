@@ -10,6 +10,7 @@ import com.mycompany.entapp.snowman.domain.service.ApplicationInfoService;
 import com.mycompany.entapp.snowman.infrastructure.rest.mappers.AppInfoResourceMapper;
 import com.mycompany.entapp.snowman.infrastructure.rest.resources.AppInfoResource;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestMethod;
@@ -22,7 +23,7 @@ public class AppInfoRestEndpoint {
     @Autowired
     private ApplicationInfoService applicationInfoService;
 
-    @RequestMapping(value = "/info", method = RequestMethod.GET)
+    @RequestMapping(value = "/info", method = RequestMethod.GET, produces = MediaType.APPLICATION_JSON_VALUE)
     public ResponseEntity<AppInfoResource> getApplicationInformation() {
         try {
             AppInfoResource appInfoResource = AppInfoResourceMapper.mapAppInfoToResource(applicationInfoService.getAppInfo());

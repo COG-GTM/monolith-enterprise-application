@@ -20,7 +20,19 @@
 
     <context:annotation-config/>
 
-    <mvc:annotation-driven validator="validator"/>
+    <bean id="contentNegotiationManager"
+          class="org.springframework.web.accept.ContentNegotiationManagerFactoryBean">
+        <property name="favorPathExtension" value="false"/>
+        <property name="favorParameter" value="false"/>
+        <property name="defaultContentType" value="application/json"/>
+    </bean>
+
+    <mvc:annotation-driven validator="validator" content-negotiation-manager="contentNegotiationManager">
+        <mvc:path-matching suffix-pattern="false"/>
+        <mvc:message-converters register-defaults="false">
+            <bean class="org.springframework.http.converter.json.MappingJackson2HttpMessageConverter"/>
+        </mvc:message-converters>
+    </mvc:annotation-driven>
 
     <!-- properties source -->
     <bean id="messageSource"

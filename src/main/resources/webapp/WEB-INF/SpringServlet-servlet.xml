@@ -4,7 +4,4 @@
 
     <import resource="classpath*:/META-INF/application-context.xml" />
 
-
-    <bean name="handlerMapping" class="org.springframework.web.servlet.handler.SimpleUrlHandlerMapping"/>
-
 </beans>
