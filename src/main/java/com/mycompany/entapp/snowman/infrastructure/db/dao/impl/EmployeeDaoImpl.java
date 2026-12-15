@@ -9,12 +9,14 @@ import com.mycompany.entapp.snowman.domain.model.Employee;
 import com.mycompany.entapp.snowman.infrastructure.db.dao.AbstractHibernateDao;
 import com.mycompany.entapp.snowman.infrastructure.db.dao.EmployeeDao;
 import org.springframework.stereotype.Repository;
+import org.springframework.transaction.annotation.Transactional;
 
 @Repository
+@Transactional
 public class EmployeeDaoImpl extends AbstractHibernateDao implements EmployeeDao {
     @Override
     public Employee retrieveEmployee(int employeeId) {
-        return null;
+        return (Employee) getCurrentSession().get(Employee.class, employeeId);
     }
 
     @Override
