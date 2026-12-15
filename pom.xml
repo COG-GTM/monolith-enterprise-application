@@ -355,6 +355,7 @@
                                     <artifactId>dd-java-agent</artifactId>
                                     <version>${dd-java-agent.version}</version>
                                     <destFileName>dd-java-agent.jar</destFileName>
+                                    <overWrite>true</overWrite>
                                 </artifactItem>
                             </artifactItems>
                             <outputDirectory>${project.build.directory}</outputDirectory>
