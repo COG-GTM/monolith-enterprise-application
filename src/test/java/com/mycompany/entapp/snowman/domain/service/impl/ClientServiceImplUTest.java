@@ -56,6 +56,7 @@ public class ClientServiceImplUTest {
         assertTrue(actualClient != null);
         assertEquals(client, actualClient);
         Mockito.verify(clientRepository, times(1)).getClient(clientId);
+        Mockito.verify(restTemplate, times(1)).getForEntity(Mockito.anyString(), Mockito.eq(String.class), Mockito.eq(clientId));
     }
 
     @Test
