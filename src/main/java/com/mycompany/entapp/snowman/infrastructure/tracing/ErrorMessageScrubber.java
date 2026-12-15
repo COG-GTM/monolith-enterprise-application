@@ -10,6 +10,8 @@ import datadog.trace.api.interceptor.MutableSpan;
 import datadog.trace.api.interceptor.TraceInterceptor;
 
 import java.util.Collection;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * Replaces exception messages in Datadog error spans, which can echo submitted values such as passwords,
@@ -23,7 +25,11 @@ public class ErrorMessageScrubber implements TraceInterceptor {
     private static final String ERROR_STACK_TAG = "error.stack";
     // Error Tracking only builds issues from error spans that carry a message
     static final String REDACTED_MESSAGE = "[redacted]";
-    private static final String[] NESTED_EXCEPTION_PREFIXES = {"Caused by: ", "Suppressed: "};
+    private static final Pattern FRAME =
+            Pattern.compile("\\s*at [\\w$./<>@-]+\\((?:[\\w$.-]+(?::\\d+)?|Native Method|Unknown Source)\\)");
+    private static final Pattern OMITTED_FRAMES = Pattern.compile("\\s*\\.\\.\\. \\d+ (?:more|common frames omitted)");
+    private static final Pattern NESTED_EXCEPTION =
+            Pattern.compile("(\\s*(?:Caused by|Suppressed): [\\w$]+(?:\\.[\\w$]+)+)(?:: .*)?");
 
     public static void register() {
         if (!Boolean.parseBoolean(System.getenv(KEEP_ERROR_MESSAGES_ENV))) {
@@ -34,12 +40,13 @@ public class ErrorMessageScrubber implements TraceInterceptor {
     @Override
     public Collection<? extends MutableSpan> onTraceComplete(Collection<? extends MutableSpan> trace) {
         for (MutableSpan span : trace) {
-            if (span.getTag(ERROR_MESSAGE_TAG) != null) {
+            Object message = span.getTag(ERROR_MESSAGE_TAG);
+            if (message != null) {
                 span.setTag(ERROR_MESSAGE_TAG, REDACTED_MESSAGE);
             }
             Object stack = span.getTag(ERROR_STACK_TAG);
             if (stack != null) {
-                span.setTag(ERROR_STACK_TAG, scrubStack(stack.toString()));
+                span.setTag(ERROR_STACK_TAG, scrubStack(stack.toString(), message == null ? null : message.toString()));
             }
         }
         return trace;
@@ -51,30 +58,30 @@ public class ErrorMessageScrubber implements TraceInterceptor {
     }
 
     /**
-     * Keeps "at ..." frames and exception class names; drops every message, including multi-line ones.
+     * Keeps stack frames and exception class names; drops every message line, including multi-line ones.
+     * The span's own message is cut out verbatim first, so its lines cannot pass for frames.
      */
-    static String scrubStack(String stack) {
+    static String scrubStack(String stack, String message) {
+        if (message != null && !message.isEmpty()) {
+            int messageStart = stack.indexOf(": " + message);
+            if (messageStart >= 0) {
+                stack = stack.substring(0, messageStart) + stack.substring(messageStart + 2 + message.length());
+            }
+        }
         String[] lines = stack.split("\r?\n");
-        StringBuilder scrubbed = new StringBuilder(stripMessage(lines[0], 0));
+        int firstMessageStart = lines[0].indexOf(": ");
+        StringBuilder scrubbed = new StringBuilder(firstMessageStart < 0 ? lines[0] : lines[0].substring(0, firstMessageStart));
         for (int i = 1; i < lines.length; i++) {
             String line = lines[i];
-            String trimmed = line.trim();
-            if (trimmed.startsWith("at ") || trimmed.startsWith("... ")) {
+            if (FRAME.matcher(line).matches() || OMITTED_FRAMES.matcher(line).matches()) {
                 scrubbed.append('\n').append(line);
                 continue;
             }
-            for (String prefix : NESTED_EXCEPTION_PREFIXES) {
-                if (trimmed.startsWith(prefix)) {
-                    scrubbed.append('\n').append(stripMessage(line, line.indexOf(prefix) + prefix.length()));
-                    break;
-                }
+            Matcher nestedException = NESTED_EXCEPTION.matcher(line);
+            if (nestedException.matches()) {
+                scrubbed.append('\n').append(nestedException.group(1));
             }
         }
         return scrubbed.toString();
-    }
-
-    private static String stripMessage(String exceptionLine, int classNameStart) {
-        int messageStart = exceptionLine.indexOf(": ", classNameStart);
-        return messageStart < 0 ? exceptionLine : exceptionLine.substring(0, messageStart);
     }
 }

@@ -64,7 +64,26 @@ public class ErrorMessageScrubberUTest {
     @Test
     public void keepsExceptionWithoutMessage() {
         assertEquals("java.lang.NullPointerException\n\tat com.example.Foo.bar(Foo.java:10)",
-                ErrorMessageScrubber.scrubStack("java.lang.NullPointerException\n\tat com.example.Foo.bar(Foo.java:10)"));
+                ErrorMessageScrubber.scrubStack("java.lang.NullPointerException\n\tat com.example.Foo.bar(Foo.java:10)", null));
+    }
+
+    @Test
+    public void dropsMessageLinesThatLookLikeStackMetadata() {
+        String message = "Can't update an unknown project Project[projectTitle=Launch\n\tat private.plan(Q3.java:1)\n"
+                + "Caused by: java.lang.Secret: roadmap]";
+        String stack = "java.lang.RuntimeException: " + message + "\n"
+                + "\tat com.example.Foo.bar(Foo.java:10)\n"
+                + "Caused by: java.lang.IllegalStateException: title Launch\n"
+                + "\tat private plan details\n"
+                + "Caused by: notes about it\n"
+                + "\tat java.base/java.lang.Integer.parseInt(Integer.java:580)\n"
+                + "\t... 1 more";
+
+        assertEquals("java.lang.RuntimeException\n"
+                + "\tat com.example.Foo.bar(Foo.java:10)\n"
+                + "Caused by: java.lang.IllegalStateException\n"
+                + "\tat java.base/java.lang.Integer.parseInt(Integer.java:580)\n"
+                + "\t... 1 more", ErrorMessageScrubber.scrubStack(stack, message));
     }
 
     private static MutableSpan spanWithTags(final Map<String, Object> tags) {
