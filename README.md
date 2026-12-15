@@ -6,6 +6,7 @@
 
 - [Preamble](#preamble)
 - [Pre-requisites](#prerequisites)
+- [Getting Started](#getting-started)
 - [Software Architecture](#architecture)
 - [Database Design](#db-design)
 - [Data Access](#data-access)
@@ -49,6 +50,59 @@ backend web service.
  
 1. Start up MySQL Server 
 2. run `run.sh` script
+
+### <a name="getting-started"></a>Getting Started
+
+#### Prerequisites
+
+- JDK 8 (the code targets Java 7; these steps were verified with JDK 8)
+- Maven 3
+- MySQL 8 on `localhost:3306` with database `snowman` and the user from `src/main/resources/application.properties`
+- ActiveMQ on `localhost:61616`
+
+For a local setup with Docker:
+
+```bash
+docker run -d --name snowman-mysql -p 3306:3306 \
+  -e MYSQL_ROOT_PASSWORD=root -e MYSQL_DATABASE=snowman \
+  -e MYSQL_USER=username -e MYSQL_PASSWORD=password \
+  mysql:8.0 --lower-case-table-names=1
+docker run -d --name snowman-activemq -p 61616:61616 apache/activemq-classic:5.18.7
+```
+
+#### Set up the database
+
+Apply the Liquibase migrations (schema and seed data):
+
+```bash
+mvn liquibase:update
+```
+
+#### Build
+
+```bash
+mvn -DskipTests package
+```
+
+This produces the uber jar `target/Snowman.jar` and `target/enterprise-application-1.0-SNAPSHOT.jar`.
+
+#### Run
+
+```bash
+java -jar target/Snowman.jar            # listens on port 8090
+java -Dport=9090 -jar target/Snowman.jar  # custom port
+```
+
+Known issue: with `hibernate.hbm2ddl.auto=validate`, startup currently fails with
+`Schema-validation: missing table [hibernate_sequence]` because the Liquibase changelog does not create that table.
+
+#### Test
+
+```bash
+mvn test
+```
+
+Some existing unit tests currently fail (4 failures and 12 errors out of 56 tests, e.g. in `EmployeeRestEndpointUTest`).
 
 ### <a name="architecture"></a>Software Architecture
 
