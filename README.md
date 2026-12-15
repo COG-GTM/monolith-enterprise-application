@@ -62,8 +62,8 @@ backend web service.
 - ActiveMQ on `localhost:61616`
 
 Use the database account from `src/main/resources/db/liquibase.properties` (user `username`). The same credentials
-are also set in `src/main/resources/application.properties` and hard-coded in `AbstractJDBCDao`, so a different
-account would require changing all three.
+are also set in `src/main/resources/application.properties`, which configures the shared connection pool used at
+runtime, so a different account would require changing both files.
 
 For a local setup with Docker (ports bound to localhost only):
 
