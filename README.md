@@ -43,8 +43,8 @@ backend web service.
 
 ### <a name="prerequisites"></a>Pre - Requisites
 
-- Java JDK 7
-- Maven
+- Java JDK 8
+- Maven 3.6+
 - MySQL
  
  
@@ -55,9 +55,9 @@ backend web service.
 
 #### Prerequisites
 
-- JDK 8 (the code targets Java 7; these steps were verified with JDK 8)
-- Maven 3
-- MySQL 8 on `localhost:3306` with database `snowman`, started with `lower_case_table_names=1`
+- JDK 8 (the code targets Java 8; the app also runs on JDK 17 with `--add-opens java.base/java.lang=ALL-UNNAMED`, but the PowerMock unit tests need JDK 8)
+- Maven 3.6+
+- MySQL 5.7 or 8 on `localhost:3306` with database `snowman`, started with `lower_case_table_names=1`
   (the Liquibase schema creates lower-case tables such as `employee`)
 - ActiveMQ on `localhost:61616`
 
@@ -78,21 +78,12 @@ docker run -d --name snowman-activemq -p 127.0.0.1:61616:61616 apache/activemq-c
 until docker exec snowman-mysql mysql -h127.0.0.1 -uusername -ppassword -e 'select 1' snowman >/dev/null 2>&1; do sleep 2; done
 ```
 
-#### Pin dependency versions
-
-`pom.xml` declares open version ranges for Spring, Jetty and Jackson Databind, which resolve to releases that need
-Java 17. Pass these properties to every Maven command below to keep a Java 8 compatible stack:
-
-```bash
-MVN_PINS="-Dspring.version=4.3.30.RELEASE -Djetty.version=9.4.58.v20250814 -Djackson.databind.version=2.12.7.2"
-```
-
 #### Set up the database
 
 Apply the Liquibase migrations (schema and seed data):
 
 ```bash
-mvn $MVN_PINS liquibase:update
+mvn liquibase:update
 ```
 
 Liquibase `update` is also bound to the `process-resources` phase, so `package` and `test` need MySQL running too.
@@ -100,7 +91,7 @@ Liquibase `update` is also bound to the `process-resources` phase, so `package` 
 #### Build
 
 ```bash
-mvn $MVN_PINS -DskipTests clean package
+mvn -DskipTests clean package
 ```
 
 This produces the executable uber jar `target/Snowman.jar` and the thin jar `target/enterprise-application-1.0-SNAPSHOT.jar`.
@@ -114,16 +105,11 @@ java -Dport=9090 -jar target/Snowman.jar  # custom port
 
 Use `Snowman.jar`: `run.sh` launches the thin jar, which has no `Main-Class`.
 
-Known issue: with `hibernate.hbm2ddl.auto=validate`, startup currently fails with
-`Schema-validation: missing table [hibernate_sequence]` because the Liquibase changelog does not create that table.
-
 #### Test
 
 ```bash
-mvn $MVN_PINS test
+mvn test
 ```
-
-Some existing unit tests currently fail (4 failures and 12 errors out of 56 tests, e.g. in `EmployeeRestEndpointUTest`).
 
 ### <a name="architecture"></a>Software Architecture
 
