@@ -40,10 +40,10 @@ def worker(host, port, path, count, out, errors, seed):
 
 def run(host, port, path, concurrency, total):
     out, errors, threads = [], [], []
-    per = total // concurrency
     began = time.perf_counter()
     for i in range(concurrency):
-        t = threading.Thread(target=worker, args=(host, port, path, per, out, errors, i))
+        count = total // concurrency + (1 if i < total % concurrency else 0)
+        t = threading.Thread(target=worker, args=(host, port, path, count, out, errors, i))
         t.start()
         threads.append(t)
     for t in threads:
