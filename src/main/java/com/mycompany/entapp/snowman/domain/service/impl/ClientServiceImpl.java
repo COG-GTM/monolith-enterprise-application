@@ -18,6 +18,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.client.RestTemplate;
 
 import java.io.IOException;
@@ -25,6 +26,7 @@ import java.util.HashSet;
 import java.util.Set;
 
 @Service
+@Transactional
 public class ClientServiceImpl implements ClientService {
 
     private static final Logger LOG = LoggerFactory.getLogger(ClientServiceImpl.class);
@@ -47,7 +49,7 @@ public class ClientServiceImpl implements ClientService {
         if (client.getProjects().isEmpty()) {
             // call Client System REST endpoint to get its project data.
 
-            ResponseEntity<String> response = makeRequest();
+            ResponseEntity<String> response = makeRequest(clientId);
 
             // retry
             int retryCount = 0;
@@ -56,7 +58,7 @@ public class ClientServiceImpl implements ClientService {
                     break;
                 }
 
-                response = makeRequest();
+                response = makeRequest(clientId);
                 retryCount++;
             }
 
@@ -78,8 +80,8 @@ public class ClientServiceImpl implements ClientService {
         }
     }
 
-    private ResponseEntity<String> makeRequest() {
-        return restTemplate.getForEntity(URI, String.class);
+    private ResponseEntity<String> makeRequest(int clientId) {
+        return restTemplate.getForEntity(URI, String.class, clientId);
     }
 
     @Override
