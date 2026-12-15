@@ -25,6 +25,14 @@
         <property name="username" value="${jdbc.username}" />
         <property name="password" value="${jdbc.password}" />
         <property name="maximumPoolSize" value="${jdbc.pool.maximumPoolSize}" />
+        <property name="dataSourceProperties">
+            <props>
+                <!-- answer getAutoCommit/isReadOnly/getTransactionIsolation from driver state instead of querying the server -->
+                <prop key="useLocalSessionState">true</prop>
+                <!-- read server variables once per JVM, not once per new pooled connection -->
+                <prop key="cacheServerConfiguration">true</prop>
+            </props>
+        </property>
     </bean>
 
     <bean id="transactionManager"

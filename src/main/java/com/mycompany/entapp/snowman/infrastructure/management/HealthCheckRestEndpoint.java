@@ -22,6 +22,14 @@ public class HealthCheckRestEndpoint {
 
     @RequestMapping(value = "/health", method = RequestMethod.GET)
     public ResponseEntity checkStatus() {
+        StatusResource statusResource = new StatusResource();
+        statusResource.setStatus(HealthStatus.UP.getStatusString());
+
+        return ResponseEntity.ok(statusResource);
+    }
+
+    @RequestMapping(value = "/health/db", method = RequestMethod.GET)
+    public ResponseEntity checkDBStatus() {
         HealthStatus healthStatus = healthCheck.getHealthStatus();
 
         StatusResource statusResource = new StatusResource();
