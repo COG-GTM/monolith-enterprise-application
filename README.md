@@ -119,10 +119,11 @@ DD_TRACE_ENABLED=true DD_ENV=prod DD_VERSION=1.0 DD_AGENT_HOST=localhost ./run.s
 endpoints take emails, names and passwords as query parameters. Requests show up in APM as `servlet.request` spans with one resource per
 endpoint (`GET /user/{userId}`, `GET /client/{clientId}`, ...), so p95 per endpoint is on the service page.
 Spans go to a Datadog Agent at `DD_AGENT_HOST:DD_TRACE_AGENT_PORT` (default `localhost:8126`); the API key
-(`DD_API_KEY`) belongs to that Agent, never to this repo. `DD_TRACE_DEBUG=true` logs every span, query strings included, so use it only locally.
+(`DD_API_KEY`) belongs to that Agent, never to this repo. `DD_TRACE_DEBUG=true` logs every span with its tags, so use it only locally.
 
 Error spans keep the exception type and stack frames but not the exception message, which can echo submitted values
-such as passwords. Set `SNOWMAN_TRACE_KEEP_ERROR_MESSAGES=true` to keep messages.
+such as passwords; `error.message` reads `[redacted]` so Error Tracking still groups them. Set
+`SNOWMAN_TRACE_KEEP_ERROR_MESSAGES=true` to keep messages.
 
 #### Test
 
