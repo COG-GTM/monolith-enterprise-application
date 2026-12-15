@@ -5,6 +5,7 @@
  */
 package com.mycompany.entapp.snowman;
 
+import com.mycompany.entapp.snowman.infrastructure.tracing.ErrorMessageScrubber;
 import org.eclipse.jetty.server.Connector;
 import org.eclipse.jetty.server.Server;
 import org.eclipse.jetty.server.ServerConnector;
@@ -20,6 +21,8 @@ public class EnterpriseApplication {
     }
 
     public static void main(String[] args) throws Exception {
+
+        ErrorMessageScrubber.register();
 
         final Server server = new Server();
 

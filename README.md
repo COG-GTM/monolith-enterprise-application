@@ -121,6 +121,9 @@ endpoint (`GET /user/{userId}`, `GET /client/{clientId}`, ...), so p95 per endpo
 Spans go to a Datadog Agent at `DD_AGENT_HOST:DD_TRACE_AGENT_PORT` (default `localhost:8126`); the API key
 (`DD_API_KEY`) belongs to that Agent, never to this repo. `DD_TRACE_DEBUG=true` logs every span, query strings included, so use it only locally.
 
+Error spans keep the exception type and stack frames but not the exception message, which can echo submitted values
+such as passwords. Set `SNOWMAN_TRACE_KEEP_ERROR_MESSAGES=true` to keep messages.
+
 #### Test
 
 ```bash

@@ -257,6 +257,13 @@
             <version>${spring.version}</version>
         </dependency>
 
+        <!-- No-op unless the Datadog agent is attached; used to scrub error messages from spans -->
+        <dependency>
+            <groupId>com.datadoghq</groupId>
+            <artifactId>dd-trace-api</artifactId>
+            <version>${dd-java-agent.version}</version>
+        </dependency>
+
     </dependencies>
 
     <build>
