@@ -10,7 +10,6 @@ import com.mycompany.entapp.snowman.infrastructure.db.dao.ClientDao;
 import com.mycompany.entapp.snowman.domain.model.Client;
 import org.hibernate.Hibernate;
 import org.springframework.stereotype.Repository;
-import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 @Repository
@@ -18,7 +17,6 @@ import org.springframework.transaction.annotation.Transactional;
 public class ClientDaoImpl extends AbstractHibernateDao implements ClientDao {
 
     @Override
-    @Transactional(readOnly = true, propagation = Propagation.SUPPORTS)
     public Client getClient(int clientId) {
         Client client = (Client) getCurrentSession().get(Client.class, clientId);
         if (client != null) {
