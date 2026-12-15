@@ -115,10 +115,11 @@ java -Dport=9090 -jar target/Snowman.jar  # custom port
 DD_TRACE_ENABLED=true DD_ENV=prod DD_VERSION=1.0 DD_AGENT_HOST=localhost ./run.sh
 ```
 
-`DD_SERVICE` defaults to `snowman`. Requests show up in APM as `servlet.request` spans with one resource per
+`DD_SERVICE` defaults to `snowman`, and `DD_HTTP_SERVER_TAG_QUERY_STRING` defaults to `false` because the write
+endpoints take emails, names and passwords as query parameters. Requests show up in APM as `servlet.request` spans with one resource per
 endpoint (`GET /user/{userId}`, `GET /client/{clientId}`, ...), so p95 per endpoint is on the service page.
 Spans go to a Datadog Agent at `DD_AGENT_HOST:DD_TRACE_AGENT_PORT` (default `localhost:8126`); the API key
-(`DD_API_KEY`) belongs to that Agent, never to this repo. `DD_TRACE_DEBUG=true` logs every span locally.
+(`DD_API_KEY`) belongs to that Agent, never to this repo. `DD_TRACE_DEBUG=true` logs every span, query strings included, so use it only locally.
 
 #### Test
 

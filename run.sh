@@ -14,6 +14,8 @@ if [ "${DD_TRACE_ENABLED}" = "true" ]; then
         exit 1
     fi
     export DD_SERVICE="${DD_SERVICE:-snowman}"
+    # Write endpoints take emails, names and passwords as query parameters; keep them out of span tags
+    export DD_HTTP_SERVER_TAG_QUERY_STRING="${DD_HTTP_SERVER_TAG_QUERY_STRING:-false}"
     JAVA_ARGS+=("-javaagent:${DD_JAVA_AGENT_JAR}")
 fi
 
