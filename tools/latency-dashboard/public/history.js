@@ -11,7 +11,10 @@ export function historyRows(state, path = '') {
         : coverage !== 100 || !members.length || members.length !== run.endpoints_total;
       return { run, at: Date.parse(run.measured_at), p95_ms: sample?.p95_ms ?? null, p99_ms: sample?.p99_ms ?? null,
         error_pct: errorRate == null ? null : errorRate * 100, coverage, partial,
-        signature: JSON.stringify([run.source || state.kpi?.source, run.environment || state.kpi?.environment, path || members]) };
+        signatures: Object.fromEntries(['p95_ms', 'p99_ms'].map(metric => [metric, JSON.stringify([
+          run.source || state.kpi?.source, run.environment || state.kpi?.environment,
+          path || Object.entries(run.per_endpoint || {}).filter(([, value]) => value[metric] != null).map(([name]) => name).sort()
+        ])])) };
     });
 }
 
@@ -20,11 +23,11 @@ export function historySegments(rows, metric, health = false) {
   let current = [];
   let signature;
   for (const row of rows) {
-    if (row[metric] == null || (!health && (row.partial || row.signature !== signature))) {
+    if (row[metric] == null || (!health && (row.partial || row.signatures[metric] !== signature))) {
       if (current.length) segments.push(current);
       current = [];
     }
-    signature = row.signature;
+    signature = row.signatures[metric];
     if (row[metric] == null) continue;
     if (!health && row.partial) segments.push([row]);
     else current.push(row);

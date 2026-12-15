@@ -38,6 +38,24 @@ test('KPI history keeps reset campaigns, missing values and partial coverage sep
   assert.doesNotMatch(historyChart([{ ...rows[0], p95_ms: Number.MAX_VALUE }], [['p95_ms', 'p95', 'p95']], String, String), /NaN|Infinity/);
 });
 
+test('aggregate trends compare each percentile against its own endpoint contributors', () => {
+  const common = { campaign_id: 'new', endpoints_ok: 2, endpoints_total: 2, error_rate: 0 };
+  const first = { ...common, id: 'first', measured_at: '2026-12-15T18:00:00Z', p95_ms: 10, p99_ms: 25,
+    per_endpoint: { '/a': { p95_ms: 10, p99_ms: 20 }, '/b': { p95_ms: null, p99_ms: 30 } } };
+  const second = { ...common, id: 'second', measured_at: '2026-12-15T19:00:00Z', p95_ms: 100, p99_ms: 25,
+    per_endpoint: { '/a': { p95_ms: null, p99_ms: 20 }, '/b': { p95_ms: 100, p99_ms: 30 } } };
+  const state = { ...initial, kpi: { campaign_id: 'new' }, kpi_history: [first, second] };
+  validateState(state);
+  const rows = historyRows(state);
+  assert.deepEqual(historySegments(rows, 'p95_ms').map(segment => segment.length), [1, 1]);
+  assert.deepEqual(historySegments(rows, 'p99_ms').map(segment => segment.length), [2]);
+  const swapped = historyRows({ ...state, kpi_history: [first, { ...second, per_endpoint: {
+    '/a': { p95_ms: 10, p99_ms: null }, '/b': { p95_ms: null, p99_ms: 30 }
+  } }] });
+  assert.deepEqual(historySegments(swapped, 'p95_ms').map(segment => segment.length), [2]);
+  assert.deepEqual(historySegments(swapped, 'p99_ms').map(segment => segment.length), [1, 1]);
+});
+
 test('KPI validation rejects malformed history rather than silently plotting invented values', () => {
   const run = { id: 'one', campaign_id: 'new', measured_at: '2026-12-15T18:00:00Z', p95_ms: null, p99_ms: 0, endpoints_ok: 0, endpoints_total: 5 };
   const state = { ...initial, kpi: { campaign_id: 'new' }, kpi_history: [run] };
