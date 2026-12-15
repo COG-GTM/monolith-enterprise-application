@@ -21,7 +21,7 @@ public class EmployeeDaoImpl extends AbstractHibernateDao implements EmployeeDao
 
     @Override
     public void saveEmployee(Employee employee) {
-        getCurrentSession().save(employee);
+        getCurrentSession().saveOrUpdate(employee);
     }
 
     @Override
