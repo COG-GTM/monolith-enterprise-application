@@ -78,6 +78,60 @@ When all traffic-weighted exposures are unknown but measured p95 values exist, t
 
 Production check statuses: `pending`, `improved`, `unchanged`, `regressed`, `unavailable`. Only `improved` counts as production verified. A merged/shipped PR is **not** automatically verified. Before/after deltas are comparable only with the same workload and methodology; record them in `reproduction`.
 
+### Reset-aware latency KPI history
+
+Optional fields (schema 1 remains backward compatible):
+
+```json
+{
+  "kpi": {
+    "campaign_id": "fresh-baseline-campaign",
+    "title": "Latency over time",
+    "method": "Equal-weight mean of per-endpoint p95/p99",
+    "source": "local benchmark",
+    "environment": "fixed local workload",
+    "notes": "Real traffic weights unavailable; successful responses only."
+  },
+  "kpi_history": [
+    {
+      "id": "baseline-run",
+      "campaign_id": "fresh-baseline-campaign",
+      "measured_at": "2026-12-15T18:00:00Z",
+      "label": "master baseline",
+      "revision": "full commit SHA",
+      "p95_ms": null,
+      "p99_ms": null,
+      "error_rate": null,
+      "endpoints_ok": 0,
+      "endpoints_total": 5,
+      "per_endpoint": {},
+      "notes": "Illustrative schema only, not a measurement",
+      "pr_url": null
+    }
+  ]
+}
+```
+
+The writer appends measured readings, not browser polls; same workload, sources and
+weights must be used within a campaign. A reset starts a new `campaign_id` and a
+master baseline; old campaigns are excluded from the chart and readings table.
+Each `per_endpoint` maps a path to `{p95_ms, p99_ms, errors, requests}` (nonnegative
+numbers or null; counts are integers). Optional per-reading `source` and
+`environment` override campaign labels and break latency lines when changed.
+Each reading has a unique nonempty `id`, campaign ID, and timezone-qualified
+`measured_at`; points are sorted by measurement time, not spacing or file order.
+Error rates are fractions from 0 to 1; healthy endpoint coverage is a count/total.
+
+Aggregate and individual-path views show p95/p99 in milliseconds, a separate
+error/coverage percentage plot, and an accessible table with revision, notes and
+safe PR links. Missing values are gaps, zero stays zero, and one reading is a
+point, not an invented trend. Partial/unknown endpoint coverage is shown as
+hollow, unconnected latency points; changing successful endpoint sets also
+breaks lines. These endpoint-percentile averages are **not pooled request
+percentiles**, nor production improvements. The renderer computes no aggregate
+or performance delta from incomplete readings. Do not put real customer or
+employee data in history.
+
 ### `activity[]`
 
 Objects with `at` (ISO timestamp) and `message` (plain text). The newest 30 are displayed. Strings render as text; links only accept HTTP(S).

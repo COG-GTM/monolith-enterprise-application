@@ -65,6 +65,32 @@ h1 { margin: 0 0 8px; font-size: clamp(26px, 3vw, 36px); line-height: 1.2; lette
 h2 { font-weight: 600; font-size: 20px; letter-spacing: -.5px; margin: 0; }
 .count { display: inline-block; vertical-align: middle; background: var(--tint); color: var(--accent-text); font: 10px var(--mono); padding: 4px 7px; border-radius: 4px; margin-left: 6px; }
 .section-note { color: var(--text-muted); font-size: 10px; }
+.kpi-path-label { font-size: 11px; display: flex; align-items: center; gap: 8px; min-width: 0; }
+.kpi-path-label select { max-width: 290px; }
+.kpi-context, .kpi-warning { margin: 0; padding: 16px 20px; font-size: 11px; overflow-wrap: anywhere; }
+.kpi-warning { background: var(--error-bg); color: var(--error-text); border-block: 1px solid var(--border); }
+.chart-legend { display: flex; flex-wrap: wrap; gap: 12px; font-size: 10px; padding: 16px 20px 0; color: var(--text-muted); }
+.legend-p95, .legend-p99, .legend-error, .legend-coverage { font-weight: 600; }
+.legend-p95 { color: var(--accent-text); }
+.legend-p99 { color: #172e57; }
+.legend-error { color: #a22e24; }
+.legend-coverage { color: #555; }
+.chart-scroll { overflow-x: auto; }
+.chart-scroll svg { display: block; width: 100%; min-width: 560px; font: 10px var(--mono); fill: var(--text-muted); }
+.chart-grid { stroke: var(--border); }
+.chart-line { fill: none; stroke-width: 2; }
+.chart-dot { stroke-width: 2; }
+.p95 { stroke: var(--accent); fill: var(--accent); }
+.p99 { stroke: #172e57; fill: #172e57; }
+.errors { stroke: #a22e24; fill: #a22e24; }
+.coverage { stroke: #555; fill: #555; stroke-dasharray: 5 4; }
+.chart-line.p95, .chart-line.p99, .chart-line.errors, .chart-line.coverage { fill: none; }
+.chart-dot.partial { fill: white; }
+#kpi-readings > summary { padding: 14px 20px; font-size: 11px; border-top: 1px solid var(--border); }
+#kpi-rows td, #kpi-rows th { vertical-align: top; }
+#kpi-rows .kpi-evidence { white-space: normal; min-width: 240px; max-width: 440px; overflow-wrap: anywhere; }
+#kpi-rows .path-type { white-space: normal; overflow-wrap: anywhere; }
+@media(max-width:800px) { nav { flex-wrap: wrap; } }
 .panel { border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); overflow: hidden; }
 .filters { display: flex; flex-wrap: wrap; gap: 10px; padding: 14px 16px; border-bottom: 1px solid var(--border); }
 .filters input, select { font-size: 11px; }

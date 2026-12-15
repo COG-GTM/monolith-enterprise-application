@@ -1,4 +1,5 @@
 import { exposure, rankedRows, validateState } from './model.js';
+import { historyRows, historyChart } from './history.js';
 
 const ui = Object.fromEntries([...document.querySelectorAll('[id]')].map(node => [node.id, node]));
 let state;
@@ -90,6 +91,37 @@ function renderAttempts() {
   }).join('') : `<div class="panel empty compact"><h3>${state.attempts.length ? 'No fixes match this status' : 'Every experiment, including the ones we drop'}</h3><p>${state.attempts.length ? 'Choose another status to see more.' : 'Before / after measurements, trade-offs, pull requests and production checks will be tracked here.'}</p></div>`;
 }
 
+function renderHistory() {
+  const kpi = state.kpi || {};
+  const runs = historyRows(state);
+  const paths = [...new Set(runs.flatMap(row => Object.keys(row.run.per_endpoint || {})))].sort();
+  const options = '<option value="">Aggregate KPI</option>' + paths.map(path => `<option value="${escape(path)}">${escape(path)}</option>`).join('');
+  const chosen = ui['kpi-path'].value;
+  if (ui['kpi-path'].innerHTML !== options) {
+    ui['kpi-path'].innerHTML = options;
+    ui['kpi-path'].value = paths.includes(chosen) ? chosen : '';
+  }
+  const path = ui['kpi-path'].value;
+  const rows = historyRows(state, path);
+  ui['kpi-title'].textContent = kpi.title || kpi.name || 'Latency over time';
+  ui['kpi-context'].textContent = kpi.campaign_id
+    ? `${kpi.method || 'Endpoint-percentile average'} · ${kpi.source || 'Source not recorded'} · ${kpi.environment || 'Environment not recorded'} · Campaign: ${kpi.campaign_id}. ${kpi.notes || ''}`
+    : 'Waiting for the reset campaign and its master baseline.';
+  ui['kpi-empty'].hidden = rows.length > 0;
+  ui['kpi-plots'].hidden = !rows.length;
+  ui['kpi-readings'].hidden = !rows.length;
+  const warnings = [];
+  if (rows.length === 1) warnings.push('First reading only — another comparable reading is needed for a trend.');
+  if (rows.some(row => row.partial)) warnings.push('Some readings have partial or unknown coverage; do not compare them as whole-application improvements.');
+  if (rows.some(row => row.error_pct > 0)) warnings.push('Requests failed in this window; latency percentiles cover successful responses only.');
+  ui['kpi-warning'].textContent = warnings.join(' ');
+  ui['kpi-warning'].hidden = !warnings.length;
+  if (!rows.length) return;
+  ui['kpi-chart'].innerHTML = historyChart(rows, [['p95_ms', 'p95', 'p95'], ['p99_ms', 'p99', 'p99']], number, escape);
+  ui['kpi-health'].innerHTML = historyChart(rows, [['error_pct', 'Request errors', 'errors'], ['coverage', 'Healthy endpoints', 'coverage']], number, escape, true);
+  ui['kpi-rows'].innerHTML = rows.map(row => `<tr><td>${escape(new Date(row.at).toISOString())}</td><th scope="row">${escape(row.run.label || 'Reading')}<span class="path-type">${escape(row.run.revision || 'Revision not recorded')}</span></th><td class="numeric">${row.p95_ms == null ? '—' : escape(row.p95_ms)}</td><td class="numeric">${row.p99_ms == null ? '—' : escape(row.p99_ms)}</td><td class="numeric">${number(row.error_pct, '%')}</td><td>${row.run.endpoints_ok == null || row.run.endpoints_total == null ? 'Unknown' : `${row.run.endpoints_ok} / ${row.run.endpoints_total}`}${row.partial ? ' · partial/unknown coverage' : ''}</td><td class="kpi-evidence">${escape(row.run.notes || 'No reading notes')}<p>${escape(row.run.source || kpi.source || 'Source not recorded')} · ${escape(row.run.environment || kpi.environment || 'Environment not recorded')}</p>${row.run.pr_url ? link(row.run.pr_url, 'Pull request', `kpi-pr:${row.run.id}`) : 'No pull request'}</td></tr>`).join('');
+}
+
 function updateFreshness() {
   const updated = state?.updated_at ? new Date(state.updated_at).getTime() : NaN;
   const stale = Number.isFinite(updated) && Date.now() - updated > 24 * 60 * 60 * 1000;
@@ -118,6 +150,7 @@ function render() {
   ui['source-details'].innerHTML = `<dl><div><dt>Source</dt><dd>${escape(label(measurement.source))}</dd></div><div><dt>Environment</dt><dd>${escape(label(measurement.environment || 'unknown'))}</dd></div><div><dt>Observation window</dt><dd>${date(measurement.window_start)} → ${date(measurement.window_end)}</dd></div><div><dt>Source ranking method</dt><dd>${escape(measurement.ranking_method || 'Not documented')}</dd></div></dl><p>${escape(measurement.notes || 'No additional context recorded.')}</p><p class="muted">The priority queue uses the tail-exposure formula shown below it. Local benchmarks are not production traces.</p>`;
   renderRankings();
   renderAttempts();
+  renderHistory();
   ui['activity-list'].innerHTML = [...state.activity].sort((a, b) => (Date.parse(b.at) || 0) - (Date.parse(a.at) || 0)).slice(0, 30).map(entry => `<li><time>${date(entry.at)}</time><span>${escape(entry.message)}</span></li>`).join('') || '<li class="muted">No activity recorded yet.</li>';
   if (!focused?.isConnected) {
     const target = focusPath ? [...ui['ranking-rows'].querySelectorAll('[data-path]')].find(node => node.dataset.path === focusPath)
@@ -167,6 +200,7 @@ for (const control of [ui.search, ui.kind, ui.sort]) {
   control.addEventListener('input', () => { if (state) renderRankings(); });
 }
 ui['attempt-filter'].addEventListener('change', () => { if (state) renderAttempts(); });
+ui['kpi-path'].addEventListener('change', () => { if (state) renderHistory(); });
 ui['ranking-rows'].addEventListener('click', event => {
   const button = event.target.closest('[data-path]');
   if (!button) return;

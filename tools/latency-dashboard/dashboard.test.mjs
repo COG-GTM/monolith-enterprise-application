@@ -6,8 +6,49 @@ import { join } from 'node:path';
 import { request } from 'node:http';
 import { dashboardServer } from './server.mjs';
 import { exposure, rankedRows, validateState } from './public/model.js';
+import { historyRows, historySegments, historyChart } from './public/history.js';
 
 const initial = { schema_version: 1, rankings: [], attempts: [], activity: [] };
+
+test('KPI history keeps reset campaigns, missing values and partial coverage separate', () => {
+  const full = { id: 'baseline', campaign_id: 'new', measured_at: '2026-12-15T18:00:00Z', p95_ms: 0, p99_ms: 5,
+    endpoints_ok: 1, endpoints_total: 1, error_rate: 0, per_endpoint: { '/app/info': { p95_ms: 0, p99_ms: 5, errors: 0, requests: 10 } } };
+  const partial = { ...full, id: 'partial', measured_at: '2026-12-15T18:01:00Z', endpoints_total: 5, error_rate: .8 };
+  const later = { ...full, id: 'later', measured_at: '2026-12-15T19:00:00Z', p95_ms: 2 };
+  const gap = { ...later, id: 'gap', measured_at: '2026-12-15T18:40:00Z', p95_ms: null };
+  const state = { ...initial, kpi: { campaign_id: 'new', source: 'local' }, kpi_history: [later, gap, partial, full, { ...full, id: 'old', campaign_id: 'old' }] };
+  validateState(state);
+  const rows = historyRows(state);
+  assert.deepEqual(rows.map(row => row.run.id), ['baseline', 'partial', 'gap', 'later']);
+  assert.equal(rows[0].p95_ms, 0);
+  assert.equal(rows[1].coverage, 20);
+  assert.equal(rows[1].error_pct, 80);
+  assert.equal(rows[2].p95_ms, null);
+  assert.deepEqual(historySegments(rows, 'p95_ms').map(segment => segment.map(row => row.run.id)), [['baseline'], ['partial'], ['later']]);
+  assert.deepEqual(historySegments(historyRows({ ...state, kpi_history: [full, later] }), 'p95_ms').map(segment => segment.length), [2]);
+  assert.deepEqual(historySegments(historyRows({ ...state, kpi_history: [full, { ...later, source: 'production' }] }), 'p95_ms').map(segment => segment.length), [1, 1]);
+  assert.equal(historyRows(state, '/missing')[0].p95_ms, null);
+  assert.equal(historyRows(state, '/app/info')[1].error_pct, 0);
+  assert.equal(historyRows(state, '/app/info')[1].partial, false);
+  assert.equal(historyRows(initial).length, 0);
+  const chart = historyChart(rows, [['p95_ms', 'p95', 'p95']], String, String);
+  assert.doesNotMatch(chart, /NaN|Infinity/);
+  assert.match(chart, /class="chart-dot p95 partial"/);
+  assert.doesNotMatch(historyChart([rows[0]], [['p95_ms', 'p95', 'p95']], String, String), /polyline/);
+  assert.doesNotMatch(historyChart([{ ...rows[0], p95_ms: Number.MAX_VALUE }], [['p95_ms', 'p95', 'p95']], String, String), /NaN|Infinity/);
+});
+
+test('KPI validation rejects malformed history rather than silently plotting invented values', () => {
+  const run = { id: 'one', campaign_id: 'new', measured_at: '2026-12-15T18:00:00Z', p95_ms: null, p99_ms: 0, endpoints_ok: 0, endpoints_total: 5 };
+  const state = { ...initial, kpi: { campaign_id: 'new' }, kpi_history: [run] };
+  validateState(state);
+  for (const change of [{ measured_at: '2026-12-15T18:00:00' }, { measured_at: '2026-02-30T18:00:00Z' }, { campaign_id: '' }, { id: '' }, { p95_ms: '3' }, { p99_ms: -1 }, { error_rate: 1.1 }, { error_rate: -1 }, { endpoints_ok: 6 }, { endpoints_total: .5 }, { per_endpoint: [] }, { per_endpoint: { '/bad': { requests: 2, errors: 3 } } }, { per_endpoint: { '/bad': { p95_ms: -1 } } }]) {
+    assert.throws(() => validateState({ ...state, kpi_history: [{ ...run, ...change }] }), JSON.stringify(change));
+  }
+  assert.throws(() => validateState({ ...state, kpi: null }));
+  assert.throws(() => validateState({ ...state, kpi_history: [run, run] }));
+  assert.throws(() => validateState({ ...state, kpi_history: {} }));
+});
 
 test('traffic-weighted tails prioritize high-volume paths; unknowns never become zero', () => {
   const slow = { id: 'slow', name: '/slow', kind: 'endpoint', p95_ms: 1000, p99_ms: 2000, traffic_per_minute: 1 };
@@ -76,7 +117,7 @@ test('API reads current state, rejects corruption, and never exposes arbitrary f
   const page = await fetch(base);
   assert.equal(page.status, 200);
   assert.match(page.headers.get('content-security-policy'), /script-src 'self'/);
-  for (const asset of ['/app.js', '/model.js', '/styles.css', '/icon.svg', '/icon-192.png', '/icon-512.png', '/manifest.webmanifest']) {
+  for (const asset of ['/app.js', '/model.js', '/history.js', '/styles.css', '/icon.svg', '/icon-192.png', '/icon-512.png', '/manifest.webmanifest']) {
     assert.equal((await fetch(`${base}${asset}`)).status, 200, asset);
   }
 });

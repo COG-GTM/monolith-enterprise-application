@@ -19,6 +19,7 @@
     <p class="nav-label">MONOLITH</p>
     <nav aria-label="Dashboard sections">
       <a href="#overview">Overview <span>01</span></a>
+      <a href="#kpi">Latency KPI <span>02</span></a>
       <a href="#rankings">Priority queue <span>02</span></a>
       <a href="#attempts">Fix tracker <span>03</span></a>
       <a href="#activity">Activity <span>04</span></a>
@@ -35,6 +36,18 @@
         <div id="summary" class="summary" aria-live="polite">Reading the shared investigation state…</div>
         <div id="metrics" class="metrics"></div>
         <details class="source"><summary>Measurement context <span id="source-label">Awaiting source</span></summary><div id="source-details"></div></details>
+      </section>
+      <section id="kpi" aria-labelledby="kpi-title">
+        <div class="section-heading"><div><p class="eyebrow">MEASURE THE CHANGE</p><h2 id="kpi-title">Latency over time</h2></div><label class="kpi-path-label">Series <select id="kpi-path"><option value="">Aggregate KPI</option></select></label></div>
+        <div class="panel kpi-panel">
+          <p id="kpi-context" class="kpi-context">Waiting for the reset campaign and its master baseline.</p>
+          <p id="kpi-warning" class="kpi-warning" hidden></p>
+          <div id="kpi-empty" class="empty"><h3>No readings yet</h3><p>Timestamped measurements will appear here. Refreshing does not invent history.</p></div>
+          <div id="kpi-plots" hidden><div class="chart-legend"><span class="legend-p95">p95 · ms</span><span class="legend-p99">p99 · ms</span><span>UTC measurement time · hover a point for values</span></div><div id="kpi-chart" class="chart-scroll"></div>
+          <div class="chart-legend"><span class="legend-error">Request errors · %</span><span class="legend-coverage">Healthy endpoints · % (all paths)</span></div><div id="kpi-health" class="chart-scroll"></div></div>
+          <p class="table-footnote">Endpoint-percentile averages are not pooled request percentiles. Partial/unknown-coverage latency points are hollow and not joined; missing metrics stay gaps. Only the current campaign is shown. No production improvement is implied by local benchmarks.</p>
+          <details id="kpi-readings"><summary>Measurement readings and evidence</summary><div class="table-scroll"><table><caption class="sr-only">Current campaign latency KPI readings, in chronological order</caption><thead><tr><th scope="col">Measured at (UTC)</th><th scope="col">Reading / revision</th><th scope="col">p95 · ms</th><th scope="col">p99 · ms</th><th scope="col">Errors</th><th scope="col">Healthy endpoints</th><th scope="col">Context / evidence</th></tr></thead><tbody id="kpi-rows"></tbody></table></div></details>
+        </div>
       </section>
       <section id="rankings" aria-labelledby="rankings-title">
         <div class="section-heading"><div><p class="eyebrow">WHERE TO FOCUS</p><h2 id="rankings-title">Priority queue <span id="rank-count" class="count">0</span></h2></div><span id="ranking-method" class="section-note">Awaiting measured priorities</span></div>
