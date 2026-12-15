@@ -9,12 +9,14 @@ import com.mycompany.entapp.snowman.domain.model.Project;
 import com.mycompany.entapp.snowman.infrastructure.db.dao.AbstractHibernateDao;
 import com.mycompany.entapp.snowman.infrastructure.db.dao.ProjectDao;
 import org.springframework.stereotype.Repository;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 @Repository
 @Transactional
 public class ProjectDaoImpl extends AbstractHibernateDao implements ProjectDao {
     @Override
+    @Transactional(readOnly = true, propagation = Propagation.SUPPORTS)
     public Project retrieveProject(int projectId) {
         return (Project) getCurrentSession().get(Project.class, projectId);
     }
