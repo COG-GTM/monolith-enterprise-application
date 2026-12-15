@@ -12,7 +12,7 @@ import datadog.trace.api.interceptor.TraceInterceptor;
 import java.util.Collection;
 
 /**
- * Drops exception messages from Datadog error spans, which can echo submitted values such as passwords,
+ * Replaces exception messages in Datadog error spans, which can echo submitted values such as passwords,
  * while keeping the exception type and stack frames. Set SNOWMAN_TRACE_KEEP_ERROR_MESSAGES=true to keep them.
  */
 public class ErrorMessageScrubber implements TraceInterceptor {
@@ -21,6 +21,8 @@ public class ErrorMessageScrubber implements TraceInterceptor {
 
     private static final String ERROR_MESSAGE_TAG = "error.message";
     private static final String ERROR_STACK_TAG = "error.stack";
+    // Error Tracking only builds issues from error spans that carry a message
+    static final String REDACTED_MESSAGE = "[redacted]";
     private static final String[] NESTED_EXCEPTION_PREFIXES = {"Caused by: ", "Suppressed: "};
 
     public static void register() {
@@ -33,7 +35,7 @@ public class ErrorMessageScrubber implements TraceInterceptor {
     public Collection<? extends MutableSpan> onTraceComplete(Collection<? extends MutableSpan> trace) {
         for (MutableSpan span : trace) {
             if (span.getTag(ERROR_MESSAGE_TAG) != null) {
-                span.setTag(ERROR_MESSAGE_TAG, (String) null);
+                span.setTag(ERROR_MESSAGE_TAG, REDACTED_MESSAGE);
             }
             Object stack = span.getTag(ERROR_STACK_TAG);
             if (stack != null) {

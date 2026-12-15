@@ -16,7 +16,6 @@ import java.util.HashMap;
 import java.util.Map;
 
 import static org.junit.Assert.assertEquals;
-import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNull;
 
 public class ErrorMessageScrubberUTest {
@@ -40,7 +39,7 @@ public class ErrorMessageScrubberUTest {
 
         new ErrorMessageScrubber().onTraceComplete(Collections.singletonList(spanWithTags(tags)));
 
-        assertFalse(tags.containsKey("error.message"));
+        assertEquals(ErrorMessageScrubber.REDACTED_MESSAGE, tags.get("error.message"));
         assertEquals("org.springframework.validation.BindException", tags.get("error.type"));
         assertEquals("org.springframework.validation.BindException\n"
                 + "\tat com.example.Foo.bar(Foo.java:10)\n"
