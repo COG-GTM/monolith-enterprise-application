@@ -8,6 +8,7 @@ import com.mycompany.entapp.snowman.config.SnowmanApplicationConfig;
 import com.mycompany.entapp.snowman.config.WebMvcConfig;
 import com.mycompany.entapp.snowman.domain.service.ApplicationInfoService;
 import com.mycompany.entapp.snowman.infrastructure.rest.endpoint.AppInfoRestEndpoint;
+import com.mycompany.entapp.snowman.infrastructure.rest.resources.ProjectResource;
 import com.mycompany.entapp.snowman.infrastructure.scheduling.ReportingSnapshotJob;
 import jakarta.servlet.ServletContext;
 import jakarta.validation.constraints.NotBlank;
@@ -40,9 +41,11 @@ import org.springframework.validation.beanvalidation.LocalValidatorFactoryBean;
 import org.springframework.web.client.RestTemplate;
 import org.springframework.web.context.support.AnnotationConfigWebApplicationContext;
 import org.springframework.web.servlet.mvc.method.annotation.RequestMappingHandlerMapping;
+import org.springframework.web.servlet.mvc.method.annotation.RequestMappingHandlerAdapter;
 
 import java.time.Duration;
 import java.util.Collections;
+import java.util.Date;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -143,7 +146,7 @@ class SnowmanConfigTest {
     }
 
     @Test
-    void mvcPreservesLegacyPathMatchingValidationAndRestClientConverters() {
+    void mvcPreservesLegacyPathMatchingValidationAndRestClientConverters() throws Exception {
         try (var context = new AnnotationConfigWebApplicationContext()) {
             RuntimeSettings.load(ENV, null).configure(context);
             var servletContext = mock(ServletContext.class);
@@ -172,6 +175,19 @@ class SnowmanConfigTest {
             assertEquals(List.of(StringHttpMessageConverter.class, MappingJackson2HttpMessageConverter.class,
                             SourceHttpMessageConverter.class),
                     context.getBean(RestTemplate.class).getMessageConverters().stream().map(Object::getClass).toList());
+
+            var mapper = context.getBean(RequestMappingHandlerAdapter.class).getMessageConverters().stream()
+                    .filter(MappingJackson2HttpMessageConverter.class::isInstance)
+                    .map(MappingJackson2HttpMessageConverter.class::cast)
+                    .findFirst().orElseThrow().getObjectMapper();
+            var project = new ProjectResource();
+            project.setDateStarted(new Date(1489536000000L));
+            project.setDateEnded(new Date(1489622400000L));
+            var json = mapper.readTree(mapper.writeValueAsBytes(project));
+            assertTrue(json.get("dateStarted").isIntegralNumber());
+            assertTrue(json.get("dateEnded").isIntegralNumber());
+            assertEquals(1489536000000L, json.get("dateStarted").longValue());
+            assertEquals(1489622400000L, json.get("dateEnded").longValue());
         }
     }
 
