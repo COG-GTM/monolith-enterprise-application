@@ -244,12 +244,14 @@ for path in /v3/api-docs /v3/api-docs.yaml; do
 done
 curl -fsS --max-time 10 -H "$admin_header" "$base/v3/api-docs" | jq -e '
     (.openapi | startswith("3.")) and
+    ([.servers[].url] == ["/"]) and
     (.components.securitySchemes.snowmanBearer.scheme == "bearer") and
     (.paths | has("/health") and has("/app/info") and has("/user/{userId}") and
         (keys | all(startswith("/actuator/") | not)))' >/dev/null
 openapi_yaml=$(curl -fsS --max-time 10 -H "$admin_header" "$base/v3/api-docs.yaml")
 [[ "$openapi_yaml" == openapi:\ 3.* ]]
 echo 'OpenAPI 3: JSON and YAML require an administrator; JSON documents the existing REST API, not Actuator'
+echo 'OpenAPI 3: server URL is relative to the caller origin'
 [[ "$(curl -fsS -H "$operator_header" "$base/app/info" | jq -r .version)" == 1.0.0 ]]
 [[ "$(curl -sS -H "$operator_header" -o /dev/null -w '%{http_code}' "$base/user/4")" == 403 ]]
 [[ "$(curl -fsS -H "$admin_header" "$base/user/4" | jq -c 'keys')" == '["userId","username"]' ]]
