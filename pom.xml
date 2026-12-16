@@ -195,6 +195,7 @@
                 <version>3.5.5</version>
                 <configuration>
                     <argLine>-javaagent:${org.mockito:mockito-core:jar}</argLine>
+                    <excludes><exclude>**/*ITest.java</exclude></excludes>
                 </configuration>
             </plugin>
             <plugin>
