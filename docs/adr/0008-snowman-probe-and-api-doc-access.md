@@ -1,4 +1,4 @@
-# 0004. Snowman probe and API documentation access
+# 0008. Snowman probe and API documentation access
 
 - **Status:** Proposed
 - **Date:** 2026-12-16
