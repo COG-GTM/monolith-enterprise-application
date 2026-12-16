@@ -6,5 +6,7 @@
 package com.mycompany.entapp.snowman.infrastructure.cache;
 
 public interface ClientCachePort {
+    String CLIENT_FIND_CACHE = "clientFindCache";
+
     void refreshCache();
 }

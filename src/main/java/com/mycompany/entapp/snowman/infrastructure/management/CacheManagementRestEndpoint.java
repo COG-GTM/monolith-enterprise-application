@@ -15,6 +15,8 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
+import static com.mycompany.entapp.snowman.infrastructure.cache.ClientCachePort.CLIENT_FIND_CACHE;
+
 @RestController
 @RequestMapping("/cache")
 public class CacheManagementRestEndpoint {
@@ -26,6 +28,10 @@ public class CacheManagementRestEndpoint {
 
     @RequestMapping("/{cacheName}/clear")
     public ResponseEntity<CacheManagementResource> clearClientCache(@PathVariable String cacheName){
+        if (!CLIENT_FIND_CACHE.equals(cacheName)) {
+            return ResponseEntity.notFound().build();
+        }
+
         LOGGER.info("About to clear {} cache", cacheName);
         clientCacheService.clearCache();
         return ResponseEntity.ok(
