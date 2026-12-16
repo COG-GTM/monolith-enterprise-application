@@ -198,8 +198,9 @@ retry 45 actuator_status liveness '{"status":"UP"} 200'
 retry 45 actuator_status readiness '{"status":"UP"} 200'
 echo 'Actuator: unauthenticated liveness and readiness return HTTP 200 with status UP only'
 [[ "$(curl -sS --max-time 5 -o /dev/null -w '%{http_code}' "$base/actuator/health")" == 401 ]]
-curl -fsS --max-time 10 "$base/v3/api-docs" | jq -e '
+curl -fsS --max-time 10 -H 'Host: spoofed.example.invalid' "$base/v3/api-docs" | jq -e '
     (.openapi | startswith("3.")) and (.paths["/user/{userId}"].get != null) and
+    (.servers == [{"url": "/"}]) and
     (.paths["/health"].get != null) and (.paths["/actuator/health/liveness"] == null) and
     (.components.securitySchemes.snowmanBearer | .type == "http" and .scheme == "bearer") and
     (.security == [{"snowmanBearer": []}]) and
@@ -209,6 +210,7 @@ curl -fsS --max-time 10 "$base/v3/api-docs" | jq -e '
         all(. as $path | $paths[$path].post.requestBody.content["application/x-www-form-urlencoded"].schema != null)) and
     all(.. | objects | select(.in? == "query"); .name != "password" and .name != "email")
 ' >/dev/null
+echo 'OpenAPI: spoofed Host does not change the relative server URL /'
 [[ "$(curl -fsS --max-time 5 "$base/v3/api-docs/swagger-config" | jq -r .url)" == /v3/api-docs ]]
 swagger_html=$(curl -fsSL --max-time 5 "$base/swagger-ui.html")
 [[ "$swagger_html" == *'<title>Swagger UI</title>'* ]]
