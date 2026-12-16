@@ -70,8 +70,7 @@ C4Container
 The diagram distinguishes a platform-local probe from an ingress request. Any
 probe routed via Cloud Run ingress still needs to satisfy the service's existing
 network and IAM checks. Under a database outage, health and readiness return
-DOWN/503 while liveness remains UP/200; the overall health response includes
-only status and the two public group names.
+DOWN/503 while liveness remains UP/200; all three responses include only status.
 
 ## Non-functional requirements
 
@@ -88,8 +87,8 @@ Cloud Run and single-application model are unchanged.
 
 ## Security & compliance
 
-- **Data classification:** Probe output contains operational status and public
-  group names, not credentials, database details, or business records. Treat
+- **Data classification:** Probe output contains operational status only, not
+  group names, credentials, database details, or business records. Treat
   the OpenAPI contract as internal; it exposes API shapes, not live data.
 - **AuthN / AuthZ:** Only the three exact probe GETs bypass the application
   bearer check. The existing operator/administrator split on legacy endpoints

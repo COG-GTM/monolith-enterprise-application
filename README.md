@@ -151,9 +151,8 @@ bypass any deployment ingress authentication.
 | `/actuator/health/liveness` | Application liveness only (independent of the database) |
 | `/actuator/health/readiness` | Whether the application is accepting traffic and the Snowman database is usable |
 
-Probes return a status (plus the public group names on overall health), with
-HTTP 503 when down or not ready. Actuator
-discovery, component details, and all other Actuator endpoints are disabled.
+Probes return only a status, with HTTP 503 when down or not ready. Actuator
+discovery, component details, non-GET methods, and all other Actuator endpoints are blocked.
 The legacy `/health` and `/app/info` endpoints still require an operator or
 administrator token; other existing API authorization rules are unchanged.
 

@@ -90,9 +90,6 @@ probe_up() {
 actuator_probe() {
     local path=$1 status=$2 code=$3
     local body="{\"status\":\"$status\"}"
-    if [[ -z "$path" ]]; then
-        body="{\"status\":\"$status\",\"groups\":[\"liveness\",\"readiness\"]}"
-    fi
     [[ "$(curl -sS --max-time 5 -w ' %{http_code}' "$base/actuator/health$path")" == "$body $code" ]]
 }
 
@@ -224,12 +221,24 @@ admin_header='Authorization: Bearer local.synthetic.admin'
 run_app 8085 fixture -e PORT=8085
 retry 45 probe_up
 echo 'Authenticated readiness: GET /health on PORT=8085 returns 200 {"status":"UP"}'
-for path in /actuator /actuator/env /actuator/metrics /actuator/health/snowmanDatabase \
+for path in /actuator /actuator/env /actuator/metrics /actuator/beans /actuator/info \
+    /actuator/health/db /actuator/health/snowmanDatabase /actuator/health/ \
     /swagger-ui.html /swagger-ui/index.html; do
     [[ "$(http_code "$base$path")" == 401 ]]
+    [[ "$(http_code -H "$operator_header" "$base$path")" == 403 ]]
     [[ "$(http_code -H "$admin_header" "$base$path")" == 404 ]]
 done
 [[ "$(http_code -X POST "$base/actuator/health")" == 401 ]]
+for path in /actuator/health /actuator/health/liveness /actuator/health/readiness; do
+    [[ "$(http_code -I -H "$admin_header" "$base$path")" == 404 ]]
+    for method in POST PUT PATCH DELETE OPTIONS TRACE; do
+        [[ "$(http_code -X "$method" "$base$path")" == 401 ]]
+        [[ "$(http_code -X "$method" -H "$operator_header" "$base$path")" == 403 ]]
+        [[ "$(http_code -X "$method" -H "$admin_header" "$base$path")" == 404 ]]
+    done
+done
+[[ "$(http_code -X OPTIONS -H "$admin_header" "$base/actuator/health/db")" == 404 ]]
+[[ "$(http_code -X TRACE -H "$admin_header" "$base/actuator/env")" == 404 ]]
 echo 'Exposure: no Actuator discovery, environment, metrics, or component endpoint; no Swagger UI'
 for path in /v3/api-docs /v3/api-docs.yaml; do
     [[ "$(http_code "$base$path")" == 401 ]]

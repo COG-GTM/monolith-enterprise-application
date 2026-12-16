@@ -146,7 +146,8 @@ public final class SnowmanAccessFilter implements Filter {
         reply.setHeader("Cache-Control", "no-store");
         reply.setHeader("X-Content-Type-Options", "nosniff");
 
-        String action = action(http);
+        String path = http.getRequestURI();
+        String action = action(http.getMethod(), path);
         boolean publicProbe = "read_probe".equals(action);
         boolean privileged = !publicProbe && !"read_status".equals(action);
         String subject = null;
@@ -164,6 +165,8 @@ public final class SnowmanAccessFilter implements Filter {
             } else if (!publicProbe && !administrators.contains(subject)
                 && (privileged || !operators.contains(subject))) {
                 reply.sendError(403);
+            } else if (!publicProbe && (isActuatorPath(path) || isActuatorPath(http.getServletPath()))) {
+                reply.sendError(404);
             } else {
                 try {
                     chain.doFilter(request, response);
@@ -206,9 +209,12 @@ public final class SnowmanAccessFilter implements Filter {
         return token.matches("[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+") ? token : null;
     }
 
-    private static String action(HttpServletRequest request) {
-        String path = request.getRequestURI();
-        if ("GET".equals(request.getMethod())) {
+    private static boolean isActuatorPath(String path) {
+        return path != null && ("/actuator".equals(path) || path.startsWith("/actuator/"));
+    }
+
+    private static String action(String method, String path) {
+        if ("GET".equals(method)) {
             if ("/actuator/health".equals(path) || "/actuator/health/liveness".equals(path)
                 || "/actuator/health/readiness".equals(path)) {
                 return "read_probe";
