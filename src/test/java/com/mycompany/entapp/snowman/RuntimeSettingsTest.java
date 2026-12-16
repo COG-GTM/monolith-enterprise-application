@@ -2,8 +2,11 @@ package com.mycompany.entapp.snowman;
 
 import com.mycompany.entapp.snowman.config.RestClientConfig;
 import org.junit.jupiter.api.Test;
+import org.springframework.boot.context.properties.bind.Binder;
 import org.springframework.context.annotation.AnnotationConfigApplicationContext;
 import org.springframework.context.support.PropertySourcesPlaceholderConfigurer;
+import org.springframework.core.env.StandardEnvironment;
+import org.springframework.core.env.SystemEnvironmentPropertySource;
 import org.springframework.web.client.ResourceAccessException;
 import org.springframework.web.client.RestTemplate;
 
@@ -36,6 +39,21 @@ public class RuntimeSettingsTest {
         assertEquals(8080, RuntimeSettings.load(env, "8123").port());
         assertEquals(8123, RuntimeSettings.load(SETTINGS, "8123").port());
         assertEquals(8090, RuntimeSettings.load(SETTINGS, null).port());
+    }
+
+    @Test
+    public void bootBindsValidatedPortInsteadOfServerPortEnvironmentVariable() {
+        var env = new HashMap<>(SETTINGS);
+        env.put("PORT", "8080");
+        env.put("SERVER_PORT", "8181");
+        try (var context = new AnnotationConfigApplicationContext()) {
+            var sources = context.getEnvironment().getPropertySources();
+            var name = StandardEnvironment.SYSTEM_ENVIRONMENT_PROPERTY_SOURCE_NAME;
+            sources.replace(name, new SystemEnvironmentPropertySource(name, new HashMap<>(env)));
+            RuntimeSettings.load(env, "8123").configure(context);
+
+            assertEquals(8080, Binder.get(context.getEnvironment()).bind("server.port", Integer.class).get());
+        }
     }
 
     @Test
