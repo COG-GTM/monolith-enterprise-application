@@ -60,7 +60,7 @@ and does not implement read-only access to selected routes.
 | User | GET /user/{id}; POST /user/create and /user/update; DELETE /user/{id}/delete | `UserDaoImpl` uses Spring JdbcTemplate. GET asks for `lastname` but schema has `secondname`. `saveUser` throws Not Yet Implemented on both writes. Delete issues a parameterized SQL delete. |
 | Employee | GET /employee/{id}; POST /employee/create and /employee/update; DELETE /employee/{id}/delete | Hibernate DAO; retrieval returns null and save needs a current session. Update/delete check existence first. |
 | Client | GET /client/{id}; POST /client/new and /client/update (JSON); DELETE /client/{id} | Hibernate DAO + local cache. Service checks existing client before writes and can dereference null. Client System is conditional. |
-| Project | /project/{id}, /project/create, /project/{id}/delete, /project/update} | Hibernate DAO; no HTTP method restrictions in controller. Update mapping actually has a trailing brace, not a normal /project/update route. DAO calls current session; delete passes the ID rather than a loaded entity. |
+| Project | /project/{id}, /project/create, /project/{id}/delete, /project/update | Hibernate DAO; no HTTP method restrictions in controller. The update route mapping was fixed after the baseline run. DAO calls current session; delete passes the ID rather than a loaded entity. |
 | Cache | /cache/{cacheName}/clear | No HTTP method restriction; handler clears the client cache regardless of name. |
 
 Spring XML uses a **non-pooled** `DriverManagerDataSource` for both
