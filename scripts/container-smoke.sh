@@ -177,14 +177,14 @@ legacy_upgrade=$(timeout 60s docker run --rm --network "$network" "${env_args[@]
 [[ "$(db_query "SELECT COUNT(*) FROM DATABASECHANGELOG WHERE MD5SUM LIKE '9:%'")" == 10 ]]
 echo 'Liquibase legacy history: 10 v7 checksums upgraded to v9; no changesets rerun'
 
-run_app 8085 packaged -e PORT=8085
+run_app 9090 packaged -e PORT=9090 -e JAVA_TOOL_OPTIONS=-Dport=8090
 probe_denied() {
     [[ "$(curl -sS --max-time 4 -o /dev/null -w '%{http_code}' "$base/health")" == 401 ]]
 }
 retry 45 probe_denied
-echo 'Packaged startup: unauthenticated health returns 401 with no verifier bypass'
+echo 'Packaged startup: PORT=9090 overrides -Dport=8090; unauthenticated health returns 401 with no verifier bypass'
 require_exit 1 timeout 30s docker run --name "$occupied" --network "container:$app" \
-    "${env_args[@]}" -e PORT=8085 "$image"
+    "${env_args[@]}" -e PORT=9090 "$image"
 [[ "$output" == *'BindException: Address already in use'* ]]
 [[ "$output" == *'Shutdown complete: Jetty stopped and Spring context closed'* ]]
 echo 'Occupied port: startup exited 1 after closing Jetty and Spring'

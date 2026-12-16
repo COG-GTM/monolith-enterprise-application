@@ -39,6 +39,23 @@ public class RuntimeSettingsTest {
     }
 
     @Test
+    public void platformPortIsUsedWithoutLocalPort() {
+        var env = new HashMap<>(SETTINGS);
+        env.put("PORT", "9090");
+        assertEquals(9090, RuntimeSettings.load(env, null).port());
+    }
+
+    @Test
+    public void invalidPlatformPortDoesNotFallBackToLocalPort() {
+        var env = new HashMap<>(SETTINGS);
+        for (String value : new String[]{"", "0", "65536", "not-a-port"}) {
+            env.put("PORT", value);
+            var error = assertThrows(RuntimeSettings.InvalidSetting.class, () -> RuntimeSettings.load(env, "8090"));
+            assertEquals("PORT (or -Dport) must be an integer from 1 to 65535", error.getMessage());
+        }
+    }
+
+    @Test
     public void requiredSettingsFailBeforeStartingJetty() {
         for (String key : SETTINGS.keySet()) {
             var env = new HashMap<>(SETTINGS);
