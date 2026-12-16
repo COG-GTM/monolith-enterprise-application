@@ -16,10 +16,12 @@ import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.Mockito;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.dao.EmptyResultDataAccessException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 @ExtendWith(MockitoExtension.class)
@@ -55,6 +57,16 @@ public class UserRestEndpointUTest {
 
         assertTrue(responseEntity.getStatusCode() == HttpStatus.OK);
         assertEquals(userResource, responseEntity.getBody());
+    }
+
+    @Test
+    public void getUserWithUnknownUserIdShouldReturnNotFound() {
+        Mockito.when(userService.findUser("999")).thenThrow(new EmptyResultDataAccessException(1));
+
+        ResponseEntity<UserResource> responseEntity = classInTest.getUser("999");
+
+        assertEquals(HttpStatus.NOT_FOUND, responseEntity.getStatusCode());
+        assertNull(responseEntity.getBody());
     }
 
     @Test
