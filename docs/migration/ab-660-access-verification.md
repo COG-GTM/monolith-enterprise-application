@@ -27,13 +27,21 @@ impersonated by approved operators or runners. Application roles are not Cloud
 Run IAM/administrative roles. Cloud Run deployment and DB migrations use separate
 least-privilege identities with no application administrator assignment.
 
-| Caller | Cloud Run ingress | Exact `GET /health` and `GET /app/info` | All other application requests, including `/user`, `/cache`, employee/client/project records and mutations |
-| --- | --- | --- | --- |
-| Unauthenticated, non-invoker, or outside approved ingress | Denied before application | — | — |
-| Invoker with missing, invalid, expired, or wrong-audience app token | Allowed | App 401 | App 401 |
-| Invoker with verified app identity but no role | Allowed | App 403 | App 403 |
-| Assigned status operator | Allowed | Allowed | App 403 |
-| Assigned app administrator | Allowed | Allowed | Authorized; normal route and method handling still applies |
+| Caller | Cloud Run ingress | Exact probe and OpenAPI/Swagger UI GETs | Exact `GET /health` and `GET /app/info` | All other application requests, including `/user`, `/cache`, employee/client/project records and mutations |
+| --- | --- | --- | --- | --- |
+| Unauthenticated at Cloud Run, non-invoker, or outside approved ingress | Denied before application | — | — | — |
+| Invoker with missing, invalid, expired, or wrong-audience app token | Allowed | App 200; no app token required | App 401 | App 401 |
+| Invoker with verified app identity but no role | Allowed | App 200; no app token required | App 403 | App 403 |
+| Assigned status operator | Allowed | App 200; no app token required | Allowed | App 403 |
+| Assigned app administrator | Allowed | App 200; no app token required | Allowed | Authorized; normal route and method handling still applies |
+
+The unauthenticated application GETs are `/actuator/health/liveness` and
+`/actuator/health/readiness`, `/v3/api-docs` and its Swagger config, and the
+Swagger UI entry and exact required assets listed in `SnowmanAccessFilter`.
+HTTP 200 is the normal success status; an unhealthy probe can return 503,
+and the Swagger UI entry redirects to its index. These routes do not make
+Cloud Run public. Keep the current pilot probe and ingress settings until
+Platform and Security approve the new exposure.
 
 Populate `SNOWMAN_OPERATOR_SUBJECTS` and `SNOWMAN_ADMIN_SUBJECTS` with disjoint
 comma-separated numeric IAM service account unique IDs (not emails). Get each
@@ -42,10 +50,9 @@ and record the binding for review. Empty allowlists grant no role. The app
 verifies Google ID token issuer, RS256 signature, time claims and audience
 using Google's HTTPS public certificate endpoint; a key-fetch failure denies
 the request with 503. Grant only the runtime egress required to use this endpoint.
-Do not add a bypass for HTTP probes: use a platform TCP startup probe or an
-authenticated black-box readiness check.
 
-Use two audience-bound tokens minted for the same approved service account:
+For application routes that require authentication, use two audience-bound
+tokens minted for the same approved service account:
 `X-Serverless-Authorization: Bearer <Cloud Run service URL audience>` for IAM,
 and `Authorization: Bearer <SNOWMAN_TOKEN_AUDIENCE>` for the app. Set
 `SNOWMAN_TOKEN_AUDIENCE` to a stable HTTPS identifier unique to the environment
