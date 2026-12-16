@@ -14,16 +14,23 @@ import org.springframework.stereotype.Repository;
 public class ProjectDaoImpl extends AbstractHibernateDao implements ProjectDao {
     @Override
     public Project retrieveProject(int projectId) {
-        return (Project) getCurrentSession().get(Project.class, projectId);
+        return getCurrentSession().get(Project.class, projectId);
     }
 
     @Override
     public void saveProject(Project project) {
-        getCurrentSession().save(project);
+        if (project.getId() == 0) {
+            getCurrentSession().persist(project);
+        } else {
+            getCurrentSession().merge(project);
+        }
     }
 
     @Override
     public void removeProject(int projectId) {
-        getCurrentSession().delete(projectId);
+        Project projectToDelete = retrieveProject(projectId);
+        if (projectToDelete != null) {
+            getCurrentSession().remove(projectToDelete);
+        }
     }
 }

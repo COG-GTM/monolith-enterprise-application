@@ -19,11 +19,18 @@ public class EmployeeDaoImpl extends AbstractHibernateDao implements EmployeeDao
 
     @Override
     public void saveEmployee(Employee employee) {
-        getCurrentSession().save(employee);
+        if (employee.getId() == 0) {
+            getCurrentSession().persist(employee);
+        } else {
+            getCurrentSession().merge(employee);
+        }
     }
 
     @Override
     public void deleteEmployee(int employeeId) {
-        getCurrentSession().delete(employeeId);
+        Employee employeeToDelete = getCurrentSession().get(Employee.class, employeeId);
+        if (employeeToDelete != null) {
+            getCurrentSession().remove(employeeToDelete);
+        }
     }
 }
