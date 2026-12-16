@@ -53,6 +53,10 @@ The access filter allows unauthenticated GET requests to the following paths:
 specification. Limit probe and documentation access at ingress according to
 the deployment's exposure policy.
 
+Direct calls to the private Cloud Run pilot also require the Cloud Run IAM
+token in `X-Serverless-Authorization`; this header is not part of Snowman's
+OpenAPI contract.
+
 ### <a name="prerequisites"></a>Pre - Requisites
 
 - JDK 21 and Maven 3.6.3 or newer to build and test.
