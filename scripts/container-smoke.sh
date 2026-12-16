@@ -211,6 +211,12 @@ curl -fsS --max-time 10 -H 'Host: spoofed.example.invalid' "$base/v3/api-docs" |
     all(.. | objects | select(.in? == "query"); .name != "password" and .name != "email")
 ' >/dev/null
 echo 'OpenAPI: spoofed Host does not change the relative server URL /'
+english_docs=$(curl -fsS --max-time 10 -H 'Accept-Language: en' "$base/v3/api-docs")
+for locale in fr-CA ja-JP; do
+    [[ "$(curl -fsS --max-time 10 -H "Accept-Language: $locale" "$base/v3/api-docs")" == "$english_docs" ]]
+done
+[[ "$(docker logs "$app" 2>&1 | grep -Fc 'Init duration for springdoc-openapi is:')" == 1 ]]
+echo 'OpenAPI: en, fr-CA and ja-JP return the same spec from one generation'
 [[ "$(curl -fsS --max-time 5 "$base/v3/api-docs/swagger-config" | jq -r .url)" == /v3/api-docs ]]
 swagger_html=$(curl -fsSL --max-time 5 "$base/swagger-ui.html")
 [[ "$swagger_html" == *'<title>Swagger UI</title>'* ]]

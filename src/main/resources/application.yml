@@ -49,5 +49,6 @@ management:
       enabled: false
 
 springdoc:
+  allowed-locales: [en]
   swagger-ui:
     disable-swagger-default-url: true
