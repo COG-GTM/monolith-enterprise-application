@@ -17,6 +17,7 @@ import org.junit.jupiter.api.Test;
 import org.quartz.JobDetail;
 import org.quartz.Scheduler;
 import org.quartz.SimpleTrigger;
+import org.springdoc.core.properties.SpringDocConfigProperties;
 import org.springframework.boot.actuate.autoconfigure.health.HealthEndpointProperties;
 import org.springframework.boot.context.properties.bind.Binder;
 import org.springframework.boot.context.properties.source.ConfigurationPropertySources;
@@ -84,6 +85,12 @@ class SnowmanConfigTest {
                 .bind("management.endpoint.health", HealthEndpointProperties.class).get();
         assertEquals(Set.of("readinessState", "snowmanDatabase"),
                 properties.getGroup().get("readiness").getInclude());
+    }
+
+    @Test
+    void openApiDoesNotCacheDocumentsByRequestLocale() throws Exception {
+        var properties = applicationProperties().bind("springdoc", SpringDocConfigProperties.class).get();
+        assertTrue(properties.getCache().isDisabled());
     }
 
     private static Binder applicationProperties() throws Exception {

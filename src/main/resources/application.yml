@@ -62,6 +62,8 @@ springdoc:
   api-docs:
     enabled: true
     path: /v3/api-docs
+  cache:
+    disabled: true
   packages-to-scan: com.mycompany.entapp.snowman.infrastructure
   show-actuator: false
   swagger-ui:
