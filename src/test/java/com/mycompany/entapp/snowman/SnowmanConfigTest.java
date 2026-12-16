@@ -17,6 +17,10 @@ import org.junit.jupiter.api.Test;
 import org.quartz.JobDetail;
 import org.quartz.Scheduler;
 import org.quartz.SimpleTrigger;
+import org.springframework.boot.actuate.autoconfigure.health.HealthEndpointProperties;
+import org.springframework.boot.context.properties.bind.Binder;
+import org.springframework.boot.context.properties.source.ConfigurationPropertySources;
+import org.springframework.boot.env.YamlPropertySourceLoader;
 import org.springframework.cache.caffeine.CaffeineCache;
 import org.springframework.cache.caffeine.CaffeineCacheManager;
 import org.springframework.context.MessageSource;
@@ -24,6 +28,7 @@ import org.springframework.context.annotation.AnnotationConfigApplicationContext
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.support.PropertySourcesPlaceholderConfigurer;
 import org.springframework.context.support.ResourceBundleMessageSource;
+import org.springframework.core.io.ClassPathResource;
 import org.springframework.http.converter.StringHttpMessageConverter;
 import org.springframework.http.converter.json.MappingJackson2HttpMessageConverter;
 import org.springframework.http.converter.xml.SourceHttpMessageConverter;
@@ -71,6 +76,19 @@ class SnowmanConfigTest {
             assertEquals(Duration.ofSeconds(300), policy.expireAfterAccess().orElseThrow().getExpiresAfter());
             assertEquals(Duration.ofSeconds(600), policy.expireAfterWrite().orElseThrow().getExpiresAfter());
         }
+    }
+
+    @Test
+    void readinessGroupIncludesApplicationAvailabilityAndDatabaseHealth() throws Exception {
+        var properties = applicationProperties()
+                .bind("management.endpoint.health", HealthEndpointProperties.class).get();
+        assertEquals(Set.of("readinessState", "snowmanDatabase"),
+                properties.getGroup().get("readiness").getInclude());
+    }
+
+    private static Binder applicationProperties() throws Exception {
+        var sources = new YamlPropertySourceLoader().load("snowman", new ClassPathResource("application.yml"));
+        return new Binder(ConfigurationPropertySources.from(sources));
     }
 
     @Test
