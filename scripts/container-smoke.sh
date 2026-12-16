@@ -278,6 +278,11 @@ echo 'OpenAPI 3: JSON and YAML remain unchanged across Accept-Language requests'
 echo 'OpenAPI 3: JSON and YAML require an administrator; JSON documents the existing REST API, not Actuator'
 echo 'OpenAPI 3: server URL is relative to the caller origin'
 [[ "$(curl -fsS -H "$operator_header" "$base/app/info" | jq -r .version)" == 1.0.0 ]]
+[[ "$(http_code -H "$operator_header" -H 'Accept: application/yaml' "$base/app/info")" == 406 ]]
+for path in /client/new /client/update; do
+    [[ "$(http_code -H "$admin_header" -H 'Content-Type: application/yaml' --data-binary 'clientId: 0' "$base$path")" == 415 ]]
+done
+echo 'Legacy REST API: application/yaml is rejected for responses (406) and request bodies (415)'
 [[ "$(curl -sS -H "$operator_header" -o /dev/null -w '%{http_code}' "$base/user/4")" == 403 ]]
 [[ "$(curl -fsS -H "$admin_header" "$base/user/4" | jq -c 'keys')" == '["userId","username"]' ]]
 [[ "$(curl -sS -H "$admin_header" -H 'Accept: application/json' -w ' %{http_code}' "$base/does-not-exist")" == '{"status":404,"message":"Request failed"} 404' ]]
