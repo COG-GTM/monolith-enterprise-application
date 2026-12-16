@@ -153,10 +153,10 @@ Use a TCP platform startup probe or an authenticated black-box readiness check.
 | `/actuator/health/liveness` | Application liveness only (independent of the database) |
 | `/actuator/health/readiness` | Whether the application is accepting traffic and the Snowman database is usable |
 
-Probes return a status (plus the public group names on overall health), with
-HTTP 503 when down or not ready. Actuator
-discovery, component details, and all other Actuator endpoints are disabled.
-Existing API authorization rules are unchanged.
+Probes return only `{"status":"..."}`, with HTTP 503 when down or not ready.
+Every other Actuator request, including non-GET methods, component paths and
+trailing-slash variants, returns HTTP 404 regardless of role. Existing API
+authorization rules are unchanged.
 
 The OpenAPI 3 document is available at `/v3/api-docs` (JSON) and
 `/v3/api-docs.yaml` (YAML). Both require a Snowman administrator bearer token.

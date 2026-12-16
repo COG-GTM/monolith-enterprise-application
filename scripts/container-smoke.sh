@@ -89,11 +89,7 @@ probe_up() {
 
 actuator_probe() {
     local path=$1 status=$2 code=$3
-    local body="{\"status\":\"$status\"}"
-    if [[ -z "$path" ]]; then
-        body="{\"status\":\"$status\",\"groups\":[\"liveness\",\"readiness\"]}"
-    fi
-    [[ "$(curl -sS --max-time 5 -H "$operator_header" -w ' %{http_code}' "$base/actuator/health$path")" == "$body $code" ]]
+    [[ "$(curl -sS --max-time 5 -H "$operator_header" -w ' %{http_code}' "$base/actuator/health$path")" == "{\"status\":\"$status\"} $code" ]]
 }
 
 http_code() {
@@ -231,13 +227,36 @@ for path in '' /liveness /readiness; do
     actuator_probe "$path" UP 200
 done
 echo 'Actuator: operator and admin probes return UP/200 without component details; unassigned identity gets 403'
-for path in /actuator /actuator/env /actuator/metrics /actuator/health/snowmanDatabase \
-    /swagger-ui.html /swagger-ui/index.html; do
+actuator_not_found() {
+    local header code
+    for header in '' "$operator_header" "$admin_header"; do
+        code=$(http_code -H "$header" "$@")
+        if [[ "$code" != 404 ]]; then
+            printf 'Expected HTTP 404 for Actuator request (%s), got %s\n' "$*" "$code" >&2
+            return 1
+        fi
+    done
+}
+
+for path in /actuator /actuator/ /actuator/env /actuator/metrics /actuator/health/db \
+    /actuator/health/snowmanDatabase /actuator/health/ /actuator/health/liveness/ \
+    /actuator/health/readiness/ '/actuator;param/health' /%61ctuator/health; do
+    actuator_not_found "$base$path"
+    actuator_not_found -X OPTIONS "$base$path"
+    actuator_not_found -X TRACE "$base$path"
+done
+for path in /actuator/health /actuator/health/liveness /actuator/health/readiness; do
+    actuator_not_found --head "$base$path"
+    for method in POST PUT PATCH DELETE OPTIONS TRACE; do
+        actuator_not_found -X "$method" "$base$path"
+    done
+done
+echo 'Exposure: every non-probe Actuator request returns 404, even for administrators'
+for path in /swagger-ui.html /swagger-ui/index.html; do
     [[ "$(http_code "$base$path")" == 401 ]]
     [[ "$(http_code -H "$admin_header" "$base$path")" == 404 ]]
 done
-[[ "$(http_code -X POST "$base/actuator/health")" == 401 ]]
-echo 'Exposure: no Actuator discovery, environment, metrics, or component endpoint; no Swagger UI'
+echo 'Exposure: Swagger UI is not available'
 for path in /v3/api-docs /v3/api-docs.yaml; do
     [[ "$(http_code "$base$path")" == 401 ]]
     [[ "$(http_code -H "$operator_header" "$base$path")" == 403 ]]

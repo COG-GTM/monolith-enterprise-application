@@ -111,17 +111,22 @@ public class SnowmanAccessFilterUTest {
 
     @ParameterizedTest
     @CsvSource({
-        "GET, /actuator/health, true",
-        "GET, /actuator/health/liveness, true",
-        "GET, /actuator/health/readiness, true",
-        "POST, /actuator/health, false",
-        "GET, /actuator/health/liveness/, false",
-        "GET, /actuator/health/snowmanDatabase, false",
-        "GET, /actuator/env, false",
-        "GET, /v3/api-docs, false",
-        "GET, /v3/api-docs.yaml, false"
+        "GET, /actuator/health, , 200",
+        "GET, /actuator/health/liveness, , 200",
+        "GET, /actuator/health/readiness, , 200",
+        "POST, /actuator/health, , 404",
+        "HEAD, /actuator/health, , 404",
+        "OPTIONS, /actuator/health/readiness, , 404",
+        "TRACE, /actuator/env, , 404",
+        "GET, /actuator/health/liveness/, , 404",
+        "GET, /actuator/health/snowmanDatabase, , 404",
+        "GET, /actuator/env, , 404",
+        "GET, /%61ctuator/health, /actuator/health, 404",
+        "GET, /actuator;param/health, /actuator/health, 404",
+        "GET, /v3/api-docs, , 403",
+        "GET, /v3/api-docs.yaml, , 403"
     })
-    void onlyExactGetProbesAcceptOperatorTokens(String method, String path, boolean statusRead)
+    void restrictsActuatorToExactGetProbesForOperators(String method, String path, String servletPath, int status)
         throws Exception {
         var verifier = mock(SnowmanAccessFilter.TokenVerifier.class);
         var request = mock(HttpServletRequest.class);
@@ -129,6 +134,7 @@ public class SnowmanAccessFilterUTest {
         var chain = mock(FilterChain.class);
         when(request.getMethod()).thenReturn(method);
         when(request.getRequestURI()).thenReturn(path);
+        when(request.getServletPath()).thenReturn(servletPath);
         when(request.getHeaders("Authorization"))
             .thenReturn(Collections.enumeration(Collections.singleton("Bearer operator.test.token")));
         when(verifier.verify("operator.test.token")).thenReturn("1001");
@@ -136,11 +142,15 @@ public class SnowmanAccessFilterUTest {
         new SnowmanAccessFilter(verifier, Collections.singleton("1001"), Collections.emptySet())
             .doFilter(request, response, chain);
 
-        verify(verifier).verify("operator.test.token");
-        if (statusRead) {
+        if (status == 404) {
+            verifyNoInteractions(verifier);
+        } else {
+            verify(verifier).verify("operator.test.token");
+        }
+        if (status == 200) {
             verify(chain).doFilter(request, response);
         } else {
-            verify(response).sendError(403);
+            verify(response).sendError(status);
             verifyNoInteractions(chain);
         }
     }

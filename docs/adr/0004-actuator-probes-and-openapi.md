@@ -28,8 +28,8 @@ We will add three exact operator- or administrator-authenticated `GET` routes on
 port: `/actuator/health` reports aggregate health, including the database;
 `/actuator/health/liveness` reports application liveness without SQL; and
 `/actuator/health/readiness` combines Boot's readiness state with the existing
-Snowman database check. We will expose only the Actuator health endpoint,
-without discovery or component details, and publish the OpenAPI 3 document at
+Snowman database check. Every other Actuator path or method returns 404
+regardless of role. We will publish the OpenAPI 3 document at
 `/v3/api-docs` and `/v3/api-docs.yaml` to Snowman administrators only, without
 Swagger UI. No existing application route gets an authorization exemption, and
 this change does not configure platform probes or alter ingress or IAM.
@@ -69,9 +69,8 @@ C4Container
 
 The diagram shows an authenticated black-box probe through private ingress.
 The platform TCP startup probe does not invoke an HTTP route. Under a database
-outage, health and readiness return
-DOWN/503 while liveness remains UP/200; the overall health response includes
-only status and the two public group names.
+outage, health and readiness return DOWN/503 while liveness remains UP/200.
+All three responses include only status.
 
 ## Non-functional requirements
 
@@ -88,8 +87,8 @@ Cloud Run and single-application model are unchanged.
 
 ## Security & compliance
 
-- **Data classification:** Probe output contains operational status and public
-  group names, not credentials, database details, or business records. Treat
+- **Data classification:** Probe output contains only operational status, not
+  group names, credentials, database details, or business records. Treat
   the OpenAPI contract as internal; it exposes API shapes, not live data.
 - **AuthN / AuthZ:** All three exact probe GETs require a verified Snowman
   operator or administrator token, like the legacy status endpoints. Only

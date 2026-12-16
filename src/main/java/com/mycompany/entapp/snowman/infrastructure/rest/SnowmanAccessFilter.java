@@ -146,7 +146,15 @@ public final class SnowmanAccessFilter implements Filter {
         reply.setHeader("Cache-Control", "no-store");
         reply.setHeader("X-Content-Type-Options", "nosniff");
 
-        String action = action(http);
+        String path = http.getRequestURI();
+        String method = http.getMethod();
+        boolean actuatorProbe = isActuatorProbe(method, path);
+        if (!actuatorProbe && (isActuatorPath(path) || isActuatorPath(http.getServletPath()))) {
+            reply.sendError(404);
+            return;
+        }
+
+        String action = actuatorProbe ? "read_status" : action(method, path);
         boolean privileged = !"read_status".equals(action);
         String subject = null;
         String outcome = "denied";
@@ -202,11 +210,18 @@ public final class SnowmanAccessFilter implements Filter {
         return token.matches("[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+") ? token : null;
     }
 
-    private static String action(HttpServletRequest request) {
-        String path = request.getRequestURI();
-        if ("GET".equals(request.getMethod()) && ("/health".equals(path) || "/app/info".equals(path)
-            || "/actuator/health".equals(path) || "/actuator/health/liveness".equals(path)
-            || "/actuator/health/readiness".equals(path))) {
+    private static boolean isActuatorProbe(String method, String path) {
+        return "GET".equals(method) && ("/actuator/health".equals(path) || "/actuator/health/liveness".equals(path)
+            || "/actuator/health/readiness".equals(path));
+    }
+
+    private static boolean isActuatorPath(String path) {
+        return path != null && ("/actuator".equals(path) || path.startsWith("/actuator/")
+            || path.startsWith("/actuator;"));
+    }
+
+    private static String action(String method, String path) {
+        if ("GET".equals(method) && ("/health".equals(path) || "/app/info".equals(path))) {
             return "read_status";
         }
         if ("/v3/api-docs".equals(path) || "/v3/api-docs.yaml".equals(path)) {
