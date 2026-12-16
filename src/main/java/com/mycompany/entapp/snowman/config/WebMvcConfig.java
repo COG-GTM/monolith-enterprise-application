@@ -1,0 +1,39 @@
+package com.mycompany.entapp.snowman.config;
+
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+import org.springframework.context.annotation.Import;
+import org.springframework.util.AntPathMatcher;
+import org.springframework.validation.beanvalidation.LocalValidatorFactoryBean;
+import org.springframework.web.servlet.config.annotation.EnableWebMvc;
+import org.springframework.web.servlet.config.annotation.PathMatchConfigurer;
+import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
+
+@Configuration
+@EnableWebMvc
+@Import(RestClientConfig.class)
+public class WebMvcConfig implements WebMvcConfigurer {
+
+    private final LocalValidatorFactoryBean validator;
+
+    public WebMvcConfig(LocalValidatorFactoryBean validator) {
+        this.validator = validator;
+    }
+
+    @Bean
+    public AntPathMatcher legacyPathMatcher() {
+        return new AntPathMatcher();
+    }
+
+    @Override
+    public void configurePathMatch(PathMatchConfigurer configurer) {
+        configurer.setPatternParser(null);
+        configurer.setPathMatcher(legacyPathMatcher());
+        configurer.setUseTrailingSlashMatch(true);
+    }
+
+    @Override
+    public LocalValidatorFactoryBean getValidator() {
+        return validator;
+    }
+}
