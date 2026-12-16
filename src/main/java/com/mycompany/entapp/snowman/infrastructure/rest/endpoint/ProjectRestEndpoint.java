@@ -47,7 +47,7 @@ public class ProjectRestEndpoint {
         projectService.deleteProject(projectId);
     }
 
-    @RequestMapping("/update}")
+    @RequestMapping("/update")
     public ResponseEntity<?> updateProject(ProjectResource projectResource) {
         Project project = ProjectResourceMapper.mapToProject(projectResource);
         projectService.updateProject(project);
