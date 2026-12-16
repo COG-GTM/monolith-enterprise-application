@@ -200,7 +200,9 @@ echo 'Actuator: unauthenticated liveness and readiness return HTTP 200 with stat
 [[ "$(curl -sS --max-time 5 -o /dev/null -w '%{http_code}' "$base/actuator/health")" == 401 ]]
 curl -fsS --max-time 10 "$base/v3/api-docs" | jq -e '
     (.openapi | startswith("3.")) and (.paths["/user/{userId}"].get != null) and
-    (.paths["/health"].get != null) and (.paths["/actuator/health/liveness"] == null)
+    (.paths["/health"].get != null) and (.paths["/actuator/health/liveness"] == null) and
+    (.components.securitySchemes.snowmanBearer | .type == "http" and .scheme == "bearer") and
+    (.security == [{"snowmanBearer": []}])
 ' >/dev/null
 [[ "$(curl -fsS --max-time 5 "$base/v3/api-docs/swagger-config" | jq -r .url)" == /v3/api-docs ]]
 swagger_html=$(curl -fsSL --max-time 5 "$base/swagger-ui.html")
