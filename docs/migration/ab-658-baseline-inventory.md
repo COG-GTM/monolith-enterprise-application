@@ -475,9 +475,11 @@ ADR 0001 records `ARB_REQUIRED` for T1, T2, T3, T4, T5, T6, T7 and T8.
    by observing a drill-only fixture through the API and reconciling it
    against the restored database. When the drill target is a pre-Wave-4
    digest, run the staging access check from step 2 as
-   `SNOWMAN_CHECK_WAVE4=0 bash scripts/check-staging-access.sh`. This skips
-   only Actuator and OpenAPI checks; leave them enabled by default for
-   Wave 4 and later. Repeat the API and database tests in step 2,
+   `SNOWMAN_URL="$BASE_URL" SNOWMAN_CHECK_WAVE4=0 bash scripts/check-staging-access.sh`,
+   with `BASE_URL` pointing to the private drill service running the prior
+   revision. This skips only Actuator and OpenAPI checks. For Wave 4 and
+   later, pass the same `SNOWMAN_URL="$BASE_URL"` and leave Wave 4 checks
+   enabled. Repeat the API and database tests in step 2,
    the Client System and JMS contracts in steps 3–4 and the worker checks in
    step 5 with restore-drill configuration. Time synthetic cutover and
    rollback while probing the active drill target at 1 Hz using authenticated
