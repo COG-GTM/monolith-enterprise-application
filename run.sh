@@ -8,4 +8,4 @@ if [[ ! -f "$jar" ]]; then
     exit 1
 fi
 
-exec java "-Dloader.home=$script_dir" -jar "$jar" "$@"
+exec java "-Dloader.home=${LOADER_HOME:-$script_dir}" -jar "$jar" "$@"
