@@ -2,7 +2,7 @@
 
 - **Status:** Proposed
 - **Date:** 2026-12-16
-- **ARB ticket:** TO BE CREATED
+- **ARB ticket:** [AB-713](https://cog-gtm.atlassian.net/browse/AB-713)
 - **Authors:** AB-710 architecture review workstream
 - **Owning team:** Snowman application owner — TBD — owner to confirm before ARB
 - **Related ADRs:** [0001: Private GCP synthetic pilot](0001-private-gcp-synthetic-pilot.md), [0002: JDK 21 container build](0002-jdk21-container-build.md), [0003: Identity-based pilot access](0003-identity-based-pilot-access.md)
@@ -121,4 +121,4 @@ None for AB-710. The existing GCP exceptions and release gates in ADR 0001 remai
 | T8 | No new cross-domain ownership or integration boundary; application and platform rollout responsibilities remain as documented. |
 | T9 | No new cloud resource, reserved capacity or proposed spending commitment; measure runtime cost delta. |
 
-**ARB_REQUIRED — T7.** This is a design-level determination; there is no Boot implementation diff to review yet.
+**ARB_REQUIRED — T7.** ARB ticket: [AB-713](https://cog-gtm.atlassian.net/browse/AB-713). This is a design-level determination; there is no Boot implementation diff to review yet.
