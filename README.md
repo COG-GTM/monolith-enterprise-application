@@ -44,8 +44,11 @@ The access filter allows unauthenticated GET requests to the following paths:
 
 - `/actuator/health/liveness`: application liveness; does not query SQL.
 - `/actuator/health/readiness`: application readiness and the existing database
-  check; returns HTTP 503 when SQL is unavailable. Both probes return status
-  only, without component details.
+  check; returns HTTP 503 once a failed SQL check is observed. Readiness shares
+  one in-flight SQL check per application instance and caches its result for
+  five seconds by default. Set `snowman.readiness.cache-ttl-ms` to change the
+  TTL, or to `0` to disable caching. Both probes return status only, without
+  component details.
 - `/v3/api-docs` and `/swagger-ui.html`: OpenAPI 3 JSON and Swagger UI. The
   filter also allows the Swagger UI configuration and required static assets.
 

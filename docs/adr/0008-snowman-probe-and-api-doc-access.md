@@ -23,7 +23,10 @@ springdoc OpenAPI 3 specification and Swagger UI from the existing monolith.
 The access filter will exempt only the exact GET paths listed in
 `SnowmanAccessFilter`, including the UI's configuration and asset paths.
 Liveness uses Boot's in-process state; readiness uses Boot's readiness state
-and the same SQL check as `/health`. Existing routes retain their app-token
+and the same SQL check as `/health`. The readiness indicator coalesces concurrent
+checks and caches UP or DOWN for five seconds by default
+(`snowman.readiness.cache-ttl-ms`; zero disables caching). Authenticated
+`/health` still checks SQL on each request. Existing routes retain their app-token
 and role requirements. Use in a shared environment requires Platform and
 Security approval of the probe and documentation exposure.
 
@@ -57,10 +60,10 @@ C4Container
 
 | NFR | Target | How met |
 | --- | --- | --- |
-| Availability SLO | Inherit proposed pilot gates in ADR 0001 | SQL outages make readiness fail without changing liveness. |
+| Availability SLO | Inherit proposed pilot gates in ADR 0001 | Readiness reflects SQL outages after at most the configured cache TTL plus the next SQL check; liveness is unchanged. |
 | p95 latency | TBD — owner to confirm before ARB | Liveness stays in-process. Readiness uses existing JDBC connection/socket and query timeouts. |
 | RPO / RTO | No new recovery or durability requirements | No writes, schema changes or new datastore. |
-| Peak load | TBD — owner to confirm before ARB | Each readiness check can open one SQL connection; measure impact at the proposed interval. |
+| Peak load | TBD — owner to confirm before ARB | Readiness runs at most one SQL check concurrently per instance; the TTL bounds the refresh rate. |
 | Scaling model | Existing service scaling | No separate service or management port. |
 | Data retention | No new durable data | Probes and docs are generated or bundled. Existing logging policy applies. |
 
@@ -99,7 +102,7 @@ None. Existing pilot ARB decisions and sign-off gates are not waived.
 ## Consequences
 
 - Positive: SQL failures remove readiness without causing liveness failures; API consumers can inspect the same generated specification from JSON or Swagger UI.
-- Risks: Internal API metadata is visible to callers admitted by ingress without an app token; excessive readiness requests can consume SQL connections.
+- Risks: Internal API metadata is visible to callers admitted by ingress without an app token; caching delays readiness changes by up to the configured TTL.
 - Follow-ups: Validate reachability and probe cadence in private staging after approval.
 
 ## Known pre-existing behavior (unchanged)
