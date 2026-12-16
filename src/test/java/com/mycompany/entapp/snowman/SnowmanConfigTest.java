@@ -139,8 +139,8 @@ class SnowmanConfigTest {
 
             var messageSource = context.getBean("messageSource", ResourceBundleMessageSource.class);
             assertEquals(Set.of("error"), messageSource.getBasenameSet());
-            var validator = context.getBean("validator", LocalValidatorFactoryBean.class);
-            assertSame(validator, context.getBean("mvcValidator"));
+            var validator = context.getBean("mvcValidator", LocalValidatorFactoryBean.class);
+            assertEquals(Map.of("mvcValidator", validator), context.getBeansOfType(LocalValidatorFactoryBean.class));
             assertTrue(validator.validate(new ValidationFixture("valid")).isEmpty());
             assertEquals(1, validator.validate(new ValidationFixture("")).size());
             assertEquals(List.of(StringHttpMessageConverter.class, MappingJackson2HttpMessageConverter.class,
@@ -169,11 +169,6 @@ class SnowmanConfigTest {
         @Bean
         MessageSource messageSource() {
             return new SnowmanApplicationConfig().messageSource();
-        }
-
-        @Bean
-        LocalValidatorFactoryBean validator(MessageSource messageSource) {
-            return new SnowmanApplicationConfig().validator(messageSource);
         }
 
         @Bean

@@ -7,7 +7,6 @@ import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Import;
 import org.springframework.context.support.PropertySourcesPlaceholderConfigurer;
 import org.springframework.context.support.ResourceBundleMessageSource;
-import org.springframework.validation.beanvalidation.LocalValidatorFactoryBean;
 
 @Configuration
 @ComponentScan("com.mycompany.entapp.snowman")
@@ -24,12 +23,5 @@ public class SnowmanApplicationConfig {
         var messageSource = new ResourceBundleMessageSource();
         messageSource.setBasename("error");
         return messageSource;
-    }
-
-    @Bean
-    public LocalValidatorFactoryBean validator(MessageSource messageSource) {
-        var validator = new LocalValidatorFactoryBean();
-        validator.setValidationMessageSource(messageSource);
-        return validator;
     }
 }

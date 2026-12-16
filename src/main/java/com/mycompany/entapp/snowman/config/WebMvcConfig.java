@@ -1,5 +1,6 @@
 package com.mycompany.entapp.snowman.config;
 
+import org.springframework.context.MessageSource;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Import;
@@ -14,10 +15,10 @@ import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
 @Import(RestClientConfig.class)
 public class WebMvcConfig implements WebMvcConfigurer {
 
-    private final LocalValidatorFactoryBean validator;
+    private final MessageSource messageSource;
 
-    public WebMvcConfig(LocalValidatorFactoryBean validator) {
-        this.validator = validator;
+    public WebMvcConfig(MessageSource messageSource) {
+        this.messageSource = messageSource;
     }
 
     @Bean
@@ -34,6 +35,8 @@ public class WebMvcConfig implements WebMvcConfigurer {
 
     @Override
     public LocalValidatorFactoryBean getValidator() {
+        var validator = new LocalValidatorFactoryBean();
+        validator.setValidationMessageSource(messageSource);
         return validator;
     }
 }
