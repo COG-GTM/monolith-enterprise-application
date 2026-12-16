@@ -42,12 +42,20 @@ check() {
 }
 
 check anonymous '401|403' GET /health '' ''
+check anonymous_liveness '401|403' GET /actuator/health/liveness '' ''
+check anonymous_readiness '401|403' GET /actuator/health/readiness '' ''
+check anonymous_api_docs '401|403' GET /v3/api-docs '' ''
+check anonymous_swagger_ui '401|403' GET /swagger-ui.html '' ''
 non_invoker=$(token "$SNOWMAN_NON_INVOKER_SA" "$SNOWMAN_URL")
 check missing_invoker 403 GET /health "$non_invoker" ''
 unset non_invoker
 
 operator_ingress=$(token "$SNOWMAN_OPERATOR_SA" "$SNOWMAN_URL")
 operator_app=$(token "$SNOWMAN_OPERATOR_SA" "$SNOWMAN_TOKEN_AUDIENCE")
+check invoker_liveness 200 GET /actuator/health/liveness "$operator_ingress" ''
+check invoker_readiness 200 GET /actuator/health/readiness "$operator_ingress" ''
+check invoker_api_docs 200 GET /v3/api-docs "$operator_ingress" ''
+check invoker_swagger_ui 302 GET /swagger-ui.html "$operator_ingress" ''
 check missing_app_token 401 GET /health "$operator_ingress" ''
 check invalid_app_token 401 GET /health "$operator_ingress" 'invalid.token.signature'
 check wrong_app_audience 401 GET /health "$operator_ingress" "$operator_ingress"
