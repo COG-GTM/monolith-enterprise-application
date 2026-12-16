@@ -25,7 +25,7 @@ class SnowmanLauncherITest {
 
     @Test
     void startsPackagedApplicationFromAnotherDirectory() throws Exception {
-        assertLaunch(2, "Configuration error: Usage: java -jar", LAUNCHER.toString(), "--launcher-probe");
+        assertLaunch(2, "Configuration error: Usage: java -jar Snowman.jar", LAUNCHER.toString(), "--launcher-probe");
     }
 
     @Test
