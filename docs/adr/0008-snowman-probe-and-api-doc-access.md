@@ -2,7 +2,7 @@
 
 - **Status:** Proposed
 - **Date:** 2026-12-16
-- **ARB ticket:** TO BE CREATED
+- **ARB ticket:** [AB-714](https://cog-gtm.atlassian.net/browse/AB-714)
 - **Authors:** AB-711 migration workstream
 - **Owning team:** Snowman application owner — TBD, owner to confirm
 - **Related ADRs:** [0001](0001-private-gcp-synthetic-pilot.md), [0003](0003-identity-based-pilot-access.md); AB-706, AB-711
