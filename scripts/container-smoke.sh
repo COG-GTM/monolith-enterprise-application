@@ -93,7 +93,7 @@ actuator_probe() {
     if [[ -z "$path" ]]; then
         body="{\"status\":\"$status\",\"groups\":[\"liveness\",\"readiness\"]}"
     fi
-    [[ "$(curl -sS --max-time 5 -w ' %{http_code}' "$base/actuator/health$path")" == "$body $code" ]]
+    [[ "$(curl -sS --max-time 5 -H "$operator_header" -w ' %{http_code}' "$base/actuator/health$path")" == "$body $code" ]]
 }
 
 http_code() {
@@ -202,10 +202,10 @@ probe_denied() {
 retry 45 probe_denied
 [[ "$(curl -sS --max-time 4 -H 'Accept: application/json' "$base/health")" == '{"status":401,"message":"Request failed"}' ]]
 echo 'Packaged startup: unauthenticated health returns 401 with no verifier bypass'
-retry 45 actuator_probe /readiness UP 200
-actuator_probe '' UP 200
-actuator_probe /liveness UP 200
-echo 'Actuator: all three anonymous probes return UP/200 without component details'
+for path in /actuator/health /actuator/health/liveness /actuator/health/readiness; do
+    [[ "$(http_code "$base$path")" == 401 ]]
+done
+echo 'Packaged startup: all three Actuator probes require a bearer token (401 without one)'
 require_exit 1 timeout 30s docker run --name "$occupied" --network "container:$app" \
     "${env_args[@]}" -e PORT=8085 "$image"
 [[ "$output" == *'BindException: Address already in use'* ]]
@@ -221,9 +221,16 @@ stop_app
 
 operator_header='Authorization: Bearer local.synthetic.operator'
 admin_header='Authorization: Bearer local.synthetic.admin'
+unassigned_header='Authorization: Bearer local.synthetic.unassigned'
 run_app 8085 fixture -e PORT=8085
 retry 45 probe_up
 echo 'Authenticated readiness: GET /health on PORT=8085 returns 200 {"status":"UP"}'
+for path in '' /liveness /readiness; do
+    [[ "$(http_code -H "$unassigned_header" "$base/actuator/health$path")" == 403 ]]
+    [[ "$(http_code -H "$admin_header" "$base/actuator/health$path")" == 200 ]]
+    actuator_probe "$path" UP 200
+done
+echo 'Actuator: operator and admin probes return UP/200 without component details; unassigned identity gets 403'
 for path in /actuator /actuator/env /actuator/metrics /actuator/health/snowmanDatabase \
     /swagger-ui.html /swagger-ui/index.html; do
     [[ "$(http_code "$base$path")" == 401 ]]

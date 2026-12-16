@@ -121,7 +121,7 @@ public class SnowmanAccessFilterUTest {
         "GET, /v3/api-docs, false",
         "GET, /v3/api-docs.yaml, false"
     })
-    void onlyExactGetProbesBypassTheTokenVerifier(String method, String path, boolean publicProbe)
+    void onlyExactGetProbesAcceptOperatorTokens(String method, String path, boolean statusRead)
         throws Exception {
         var verifier = mock(SnowmanAccessFilter.TokenVerifier.class);
         var request = mock(HttpServletRequest.class);
@@ -130,17 +130,17 @@ public class SnowmanAccessFilterUTest {
         when(request.getMethod()).thenReturn(method);
         when(request.getRequestURI()).thenReturn(path);
         when(request.getHeaders("Authorization"))
-            .thenReturn(Collections.enumeration(Collections.singleton("Bearer invalid.test.token")));
+            .thenReturn(Collections.enumeration(Collections.singleton("Bearer operator.test.token")));
+        when(verifier.verify("operator.test.token")).thenReturn("1001");
 
-        new SnowmanAccessFilter(verifier, Collections.emptySet(), Collections.emptySet())
+        new SnowmanAccessFilter(verifier, Collections.singleton("1001"), Collections.emptySet())
             .doFilter(request, response, chain);
 
-        if (publicProbe) {
-            verifyNoInteractions(verifier);
+        verify(verifier).verify("operator.test.token");
+        if (statusRead) {
             verify(chain).doFilter(request, response);
         } else {
-            verify(verifier).verify("invalid.test.token");
-            verify(response).sendError(401);
+            verify(response).sendError(403);
             verifyNoInteractions(chain);
         }
     }

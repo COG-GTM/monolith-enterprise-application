@@ -142,8 +142,10 @@ wasn't necessary required to be provided with specific JavaEE dependencies from 
 
 ### Health probes and OpenAPI
 
-Snowman exposes three token-free `GET` probes on the application port. These do not
-bypass any deployment ingress authentication.
+Snowman exposes three `GET` probes on the application port. Like the legacy
+`/health` and `/app/info` endpoints, they require a Snowman operator or
+administrator bearer token, in addition to any deployment ingress authentication.
+Use a TCP platform startup probe or an authenticated black-box readiness check.
 
 | Path | What it checks |
 | --- | --- |
@@ -154,8 +156,7 @@ bypass any deployment ingress authentication.
 Probes return a status (plus the public group names on overall health), with
 HTTP 503 when down or not ready. Actuator
 discovery, component details, and all other Actuator endpoints are disabled.
-The legacy `/health` and `/app/info` endpoints still require an operator or
-administrator token; other existing API authorization rules are unchanged.
+Existing API authorization rules are unchanged.
 
 The OpenAPI 3 document is available at `/v3/api-docs` (JSON) and
 `/v3/api-docs.yaml` (YAML). Both require a Snowman administrator bearer token.

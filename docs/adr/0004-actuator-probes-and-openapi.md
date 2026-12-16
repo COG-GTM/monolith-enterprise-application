@@ -2,7 +2,7 @@
 
 - **Status:** Proposed
 - **Date:** 2026-12-16
-- **ARB ticket:** TO BE CREATED
+- **ARB ticket:** Not required after review; no authentication boundary change
 - **Authors:** AB-711 migration workstream
 - **Owning team:** Snowman application owner — TBD — owner to confirm before ARB
 - **Related:** AB-711 (AB-706 Wave 4), [ADR 0001](0001-private-gcp-synthetic-pilot.md), [ADR 0002](0002-jdk21-container-build.md), [ADR 0003](0003-identity-based-pilot-access.md)
@@ -12,19 +12,19 @@
 After the Spring Boot 3.5 cutover, the legacy authenticated `GET /health` remains
 useful to operators but cannot distinguish a live process from one that should
 not accept traffic during a database outage. Probe callers need that distinction
-without a Snowman bearer token; administrators also need a machine-readable
+using the existing operator and administrator roles; administrators also need a machine-readable
 description of the existing REST API. The change must preserve existing
 REST paths, JSON payloads, role checks, and the separate Liquibase release
 command without any schema or changelog changes.
 
-Manual triage is **ARB_REQUIRED — T6 (authentication boundary)** because the
-three new probe routes accept anonymous requests at the application port.
-They are not anonymous Cloud Run invocations. T3 was considered: Actuator and
-Springdoc are in-process libraries and introduce no new network callout.
+The initial T6 finding (authentication boundary) applied to the anonymous probe
+proposal. The revised decision applies the existing status-route authorization
+and does not change that boundary. T3 was considered: Actuator and Springdoc
+are in-process libraries and introduce no new network callout.
 
 ## Decision
 
-We will add three exact, anonymous `GET` routes on the existing application
+We will add three exact operator- or administrator-authenticated `GET` routes on the existing application
 port: `/actuator/health` reports aggregate health, including the database;
 `/actuator/health/liveness` reports application liveness without SQL; and
 `/actuator/health/readiness` combines Boot's readiness state with the existing
@@ -39,7 +39,7 @@ this change does not configure platform probes or alter ingress or IAM.
 | Alternative | Why not |
 | --- | --- |
 | Do nothing: retain the legacy health check and source-based API documentation | The existing probe couples database availability to health, cannot distinguish liveness from readiness, and provides no OpenAPI document. |
-| Require Snowman tokens on all probes | Would leave platform or local probes dependent on token minting and verification in addition to the app behavior they are meant to measure. The exact GET exemption does not exempt ingress checks. |
+| Allow anonymous HTTP probes | Conflicts with AB-660 and lets unauthenticated callers trigger database checks. Use a platform TCP startup probe or an authenticated black-box readiness check instead. |
 | Use a separate management listener | A listener adds network and operational configuration, and can be healthy while the application listener is unavailable. |
 | Enable Swagger UI or publish docs anonymously | Neither is needed for machine-readable documentation; both would increase exposure of API capabilities. |
 
@@ -49,7 +49,7 @@ this change does not configure platform probes or alter ingress or IAM.
 C4Container
     title AB-711 request paths and trust boundaries
     Person(admin, "Approved Snowman administrator", "Has Cloud Run invoker access and an application administrator token")
-    System_Ext(prober, "Approved local or platform probe client", "Caller configuration is out of scope")
+    System_Ext(prober, "Approved black-box probe client", "Has Cloud Run invoker access and a Snowman operator or administrator token")
     System_Ext(keys, "Google Accounts", "Existing public certificates for application ID token verification")
     System_Boundary(pilot, "Private Cloud Run pilot design (ADR 0001)") {
         Container(ingress, "Cloud Run ingress and IAM", "Existing private HTTPS entry point")
@@ -60,16 +60,16 @@ C4Container
     }
     Rel(admin, ingress, "HTTPS, Cloud Run audience ID token and separate Snowman bearer token")
     Rel(ingress, app, "HTTP on application port after IAM; Snowman bearer passed through")
-    Rel(prober, app, "HTTP on application port from approved local or platform path; no Snowman token")
-    Rel(app, probes, "In-process dispatch; only three exact GETs bypass app token verification")
+    Rel(prober, ingress, "HTTPS, Cloud Run audience ID token and separate Snowman bearer token")
+    Rel(app, probes, "In-process dispatch after verified operator or administrator token")
     Rel(app, docs, "In-process dispatch after verified Snowman administrator token")
     Rel(app, keys, "Existing HTTPS certificate lookup; no caller token forwarded")
     Rel(probes, db, "Existing JDBC health check; private MySQL TLS and app DB identity in pilot; no liveness query")
 ```
 
-The diagram distinguishes a platform-local probe from an ingress request. Any
-probe routed via Cloud Run ingress still needs to satisfy the service's existing
-network and IAM checks. Under a database outage, health and readiness return
+The diagram shows an authenticated black-box probe through private ingress.
+The platform TCP startup probe does not invoke an HTTP route. Under a database
+outage, health and readiness return
 DOWN/503 while liveness remains UP/200; the overall health response includes
 only status and the two public group names.
 
@@ -91,10 +91,10 @@ Cloud Run and single-application model are unchanged.
 - **Data classification:** Probe output contains operational status and public
   group names, not credentials, database details, or business records. Treat
   the OpenAPI contract as internal; it exposes API shapes, not live data.
-- **AuthN / AuthZ:** Only the three exact probe GETs bypass the application
-  bearer check. The existing operator/administrator split on legacy endpoints
-  remains in force. Only verified administrators can read the OpenAPI
-  document. There is no new unauthenticated Cloud Run invoker grant.
+- **AuthN / AuthZ:** All three exact probe GETs require a verified Snowman
+  operator or administrator token, like the legacy status endpoints. Only
+  verified administrators can read the OpenAPI document. Cloud Run
+  ingress and IAM are unchanged.
 - **Encryption, secrets, and residency:** The private ingress, least-privilege
   identities, HTTPS, database TLS, encryption at rest, and Secret Manager
   design described in [ADR 0001's security section](0001-private-gcp-synthetic-pilot.md#security--compliance)
@@ -104,14 +104,12 @@ Cloud Run and single-application model are unchanged.
   remain tracked in ADR 0001.
 - **Audit logging:** The filter keeps action, verified subject, outcome and
   status for privileged attempts, including documentation requests, without
-  credentials or payloads. Successful anonymous probes are not included in
-  the application's access audit; failed probes are logged without credentials
+  credentials or payloads. Successful probes follow the existing status policy
+  and are not included in the access audit; failed probes are logged without credentials
   or payloads.
 - **Inherited guidance:** The [AB-660 staging runbook](../migration/ab-660-access-verification.md)
-  currently advises against HTTP probe bypasses. This proposal is a narrow
-  exception to that application guidance for the three status-only GETs, not
-  a relaxation of ingress controls or an approval to deploy. Reconcile the
-  runbook and agree the probe caller path before enabling platform HTTP probes.
+  disallows HTTP probe bypasses. These routes follow that policy; use a TCP
+  platform startup probe or an authenticated black-box readiness check.
 
 ## Cost
 
@@ -141,13 +139,13 @@ org's $2,000/month review threshold is not yet assessed.
 
 ## Policy exceptions requested
 
-None. This ADR requests review of a new application authentication boundary;
+None. This ADR retains the existing application authentication boundary;
 it neither introduces infrastructure nor waives any existing GCP policy gate.
 
 ## Consequences
 
-Callers on an approved path can check process liveness without depending on
-SQL or token verification. Health and readiness add read traffic to the
+Approved operators and administrators can check process liveness without
+depending on SQL. Health and readiness add read traffic to the
 existing database in proportion to probe volume. Administrators can use
 generated API documentation without deploying a separate UI. Narrowing later
 access to these routes or enabling other Actuator endpoints requires an
@@ -163,16 +161,16 @@ explicit configuration and authorization review.
   runtime headroom, and logging?
 - Who owns probe configuration and the on-call rotation, and what dashboard,
   alert thresholds, destinations, and escalation path should be used?
-- Which approved platform-local or ingress-authenticated probe path will
-  be validated at Checkpoint 4, and when will the staging runbook be updated?
+- Which platform TCP startup and authenticated black-box readiness checks will
+  be validated at Checkpoint 4?
 
 ## Architecture review
 
 - ADR: `docs/adr/0004-actuator-probes-and-openapi.md`
-- ARB ticket: TO BE CREATED
-- Triage: ARB_REQUIRED — T6
-- Summary: Add three app-token-free, status-only Actuator GETs and publish
+- ARB ticket: Not required after review
+- Triage: NO_ARB — no T6 change; T3 considered and not triggered
+- Summary: Add three Actuator GETs using the existing status roles and publish
   OpenAPI 3 only to app administrators; keep private ingress and existing
   contracts, authorization and schema unchanged.
 - Exceptions requested: none
-- Reviewers needed: Security and Cloud Platform
+- Checkpoint 4 reviewers: Security and Cloud Platform

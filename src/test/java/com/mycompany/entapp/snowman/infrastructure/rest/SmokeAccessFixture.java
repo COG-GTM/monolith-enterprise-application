@@ -21,6 +21,7 @@ public final class SmokeAccessFixture {
                 yield "1001";
             }
             case "local.synthetic.admin" -> "1002";
+            case "local.synthetic.unassigned" -> "1003";
             default -> null;
         }, Set.of("1001"), Set.of("1002"));
     }
