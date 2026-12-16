@@ -202,7 +202,12 @@ curl -fsS --max-time 10 "$base/v3/api-docs" | jq -e '
     (.openapi | startswith("3.")) and (.paths["/user/{userId}"].get != null) and
     (.paths["/health"].get != null) and (.paths["/actuator/health/liveness"] == null) and
     (.components.securitySchemes.snowmanBearer | .type == "http" and .scheme == "bearer") and
-    (.security == [{"snowmanBearer": []}])
+    (.security == [{"snowmanBearer": []}]) and
+    (.paths as $paths |
+        ["/user/create", "/user/update", "/employee/create", "/employee/update", "/project/create",
+            "/project/update}"] |
+        all(. as $path | $paths[$path].post.requestBody.content["application/x-www-form-urlencoded"].schema != null)) and
+    all(.. | objects | select(.in? == "query"); .name != "password" and .name != "email")
 ' >/dev/null
 [[ "$(curl -fsS --max-time 5 "$base/v3/api-docs/swagger-config" | jq -r .url)" == /v3/api-docs ]]
 swagger_html=$(curl -fsSL --max-time 5 "$base/swagger-ui.html")

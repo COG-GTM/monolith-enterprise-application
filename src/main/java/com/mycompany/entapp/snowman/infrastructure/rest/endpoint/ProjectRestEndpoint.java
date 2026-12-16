@@ -9,9 +9,15 @@ import com.mycompany.entapp.snowman.domain.model.Project;
 import com.mycompany.entapp.snowman.domain.service.ProjectService;
 import com.mycompany.entapp.snowman.infrastructure.rest.mappers.ProjectResourceMapper;
 import com.mycompany.entapp.snowman.infrastructure.rest.resources.ProjectResource;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.parameters.RequestBody;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -36,7 +42,10 @@ public class ProjectRestEndpoint {
     }
 
     @RequestMapping("/create")
-    public ResponseEntity<?> createProject(@Valid ProjectResource projectResource) {
+    @Operation(requestBody = @RequestBody(content = @Content(
+        mediaType = MediaType.APPLICATION_FORM_URLENCODED_VALUE,
+        schema = @Schema(implementation = ProjectResource.class))))
+    public ResponseEntity<?> createProject(@Parameter(hidden = true) @Valid ProjectResource projectResource) {
         Project project = ProjectResourceMapper.mapToProject(projectResource);
         projectService.createProject(project);
         return ResponseEntity.ok().build();
@@ -48,7 +57,10 @@ public class ProjectRestEndpoint {
     }
 
     @RequestMapping("/update}")
-    public ResponseEntity<?> updateProject(ProjectResource projectResource) {
+    @Operation(requestBody = @RequestBody(content = @Content(
+        mediaType = MediaType.APPLICATION_FORM_URLENCODED_VALUE,
+        schema = @Schema(implementation = ProjectResource.class))))
+    public ResponseEntity<?> updateProject(@Parameter(hidden = true) ProjectResource projectResource) {
         Project project = ProjectResourceMapper.mapToProject(projectResource);
         projectService.updateProject(project);
         return ResponseEntity.ok().build();

@@ -9,8 +9,14 @@ import com.mycompany.entapp.snowman.domain.model.User;
 import com.mycompany.entapp.snowman.domain.service.UserService;
 import com.mycompany.entapp.snowman.infrastructure.rest.mappers.UserResourceMapper;
 import com.mycompany.entapp.snowman.infrastructure.rest.resources.UserResource;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.parameters.RequestBody;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.EmptyResultDataAccessException;
+import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -39,14 +45,20 @@ public class UserRestEndpoint {
     }
 
     @RequestMapping(value = "/create", method = RequestMethod.POST)
-    public ResponseEntity createNewUser(@Valid UserResource userResource) {
+    @Operation(requestBody = @RequestBody(content = @Content(
+        mediaType = MediaType.APPLICATION_FORM_URLENCODED_VALUE,
+        schema = @Schema(implementation = UserResource.class))))
+    public ResponseEntity createNewUser(@Parameter(hidden = true) @Valid UserResource userResource) {
         User user = UserResourceMapper.mapUserResourceToUser(userResource);
         userService.createUser(user);
         return ResponseEntity.ok().build();
     }
 
     @RequestMapping(value = "/update", method = RequestMethod.POST)
-    public ResponseEntity updateExistingUser(@Valid UserResource userResource){
+    @Operation(requestBody = @RequestBody(content = @Content(
+        mediaType = MediaType.APPLICATION_FORM_URLENCODED_VALUE,
+        schema = @Schema(implementation = UserResource.class))))
+    public ResponseEntity updateExistingUser(@Parameter(hidden = true) @Valid UserResource userResource){
         User user = UserResourceMapper.mapUserResourceToUser(userResource);
         userService.updateUser(user);
         return ResponseEntity.ok().build();
