@@ -72,4 +72,9 @@ public class ProjectResourceMapperUTest {
         assertEquals(resource.getTitle(), project.getProjectTitle());
     }
 
+    @Test
+    public void testMapToProjectsWithNullList() {
+        assertEquals(Set.of(), ProjectResourceMapper.mapToProjects(null));
+    }
+
 }

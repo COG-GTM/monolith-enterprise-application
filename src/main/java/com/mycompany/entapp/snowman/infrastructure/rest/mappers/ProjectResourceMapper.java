@@ -39,6 +39,9 @@ public final class ProjectResourceMapper {
 
     public static Set<Project> mapToProjects(List<ProjectResource> projectResources) {
         Set<Project> projects = new HashSet<>();
+        if (projectResources == null) {
+            return projects;
+        }
         for (ProjectResource projectResource : projectResources) {
             projects.add(mapToProject(projectResource));
         }
