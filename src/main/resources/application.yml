@@ -27,3 +27,27 @@ spring:
       - org.springframework.boot.autoconfigure.jms.JmsAutoConfiguration
       - org.springframework.boot.autoconfigure.quartz.QuartzAutoConfiguration
       - org.springframework.boot.autoconfigure.web.servlet.error.ErrorMvcAutoConfiguration
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health
+  endpoint:
+    health:
+      show-details: never
+      show-components: never
+      probes:
+        enabled: true
+      group:
+        liveness:
+          include: livenessState
+        readiness:
+          include: readinessState,snowmanDb
+  health:
+    db:
+      enabled: false
+
+springdoc:
+  swagger-ui:
+    disable-swagger-default-url: true

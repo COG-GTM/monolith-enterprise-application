@@ -17,6 +17,7 @@ import org.eclipse.jetty.ee10.servlet.ServletHolder;
 import org.junit.jupiter.api.Test;
 
 import jakarta.servlet.DispatcherType;
+import jakarta.servlet.FilterChain;
 import jakarta.servlet.http.HttpServlet;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
@@ -40,6 +41,11 @@ import java.util.logging.LogRecord;
 import java.util.logging.Logger;
 
 import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.when;
 
 public class SnowmanAccessFilterUTest {
 
@@ -174,6 +180,48 @@ public class SnowmanAccessFilterUTest {
         assertTrue(logs.contains("action=user_admin subject=1002 outcome=failed status=500"));
         assertFalse(logs.contains(CANARY));
         assertFalse(logs.contains(".test.token"));
+    }
+
+    @Test
+    public void permitsOnlyExactPublicProbeAndDocumentationGets() throws Exception {
+        var verifier = mock(SnowmanAccessFilter.TokenVerifier.class);
+        var filter = new SnowmanAccessFilter(verifier, Collections.emptySet(), Collections.emptySet());
+        for (String path : new String[] {"/actuator/health/liveness", "/actuator/health/readiness",
+            "/v3/api-docs", "/v3/api-docs/swagger-config", "/swagger-ui.html", "/swagger-ui/index.html",
+            "/swagger-ui/swagger-ui-bundle.js"}) {
+            var request = mock(HttpServletRequest.class);
+            var response = mock(HttpServletResponse.class);
+            var chain = mock(FilterChain.class);
+            when(request.getRequestURI()).thenReturn(path);
+            when(request.getMethod()).thenReturn("GET");
+            filter.doFilter(request, response, chain);
+            verify(chain).doFilter(request, response);
+            verify(response).setHeader("Cache-Control", "no-store");
+            verify(response).setHeader("X-Content-Type-Options", "nosniff");
+            verify(request, never()).getHeaders("Authorization");
+        }
+        for (String path : new String[] {"/health", "/actuator", "/actuator/health",
+            "/actuator/health/readiness/snowmanDb", "/actuator/health/liveness/", "/v3/api-docs.yaml",
+            "/v3/api-docs/other", "/swagger-ui/other.js"}) {
+            assertAuthenticationRequired(filter, "GET", path);
+        }
+        assertAuthenticationRequired(filter, "POST", "/actuator/health/readiness");
+        assertAuthenticationRequired(filter, "POST", "/v3/api-docs");
+        verifyNoInteractions(verifier);
+    }
+
+    private static void assertAuthenticationRequired(SnowmanAccessFilter filter, String method, String path)
+        throws IOException {
+        var request = mock(HttpServletRequest.class);
+        var response = mock(HttpServletResponse.class);
+        var chain = mock(FilterChain.class);
+        when(request.getRequestURI()).thenReturn(path);
+        when(request.getMethod()).thenReturn(method);
+        when(request.getHeaders("Authorization")).thenReturn(Collections.emptyEnumeration());
+        filter.doFilter(request, response, chain);
+        verify(response).setHeader("WWW-Authenticate", "Bearer");
+        verify(response).sendError(401);
+        verifyNoInteractions(chain);
     }
 
     private static void assertResponse(int port, String path, String token, int status) throws Exception {

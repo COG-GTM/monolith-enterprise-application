@@ -38,6 +38,21 @@ demonstrate the characteristics of a stereotypical backend enterprise applicatio
 Snowman exposes its functionality via REST (-like) endpoints. Essentially this is a 
 backend web service.
 
+### Probes and API documentation
+
+The access filter allows unauthenticated GET requests to the following paths:
+
+- `/actuator/health/liveness`: application liveness; does not query SQL.
+- `/actuator/health/readiness`: application readiness and the existing database
+  check; returns HTTP 503 when SQL is unavailable. Both probes return status
+  only, without component details.
+- `/v3/api-docs` and `/swagger-ui.html`: OpenAPI 3 JSON and Swagger UI. The
+  filter also allows the Swagger UI configuration and required static assets.
+
+`/health` is still authenticated, as are the REST operations described in the
+specification. Limit probe and documentation access at ingress according to
+the deployment's exposure policy.
+
 ### <a name="prerequisites"></a>Pre - Requisites
 
 - JDK 21 and Maven 3.6.3 or newer to build and test.

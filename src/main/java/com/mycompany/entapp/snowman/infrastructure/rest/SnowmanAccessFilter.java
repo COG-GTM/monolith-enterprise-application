@@ -33,6 +33,21 @@ public final class SnowmanAccessFilter implements Filter {
     private static final String SUBJECT_PATTERN = "[0-9]{1,32}";
     private static final int MAX_AUTH_HEADER_LENGTH = 8192;
     private static final int MAX_TOKEN_JSON_DEPTH = 32;
+    private static final Set<String> PUBLIC_READ_PATHS = Set.of(
+        "/actuator/health/liveness",
+        "/actuator/health/readiness",
+        "/v3/api-docs",
+        "/v3/api-docs/swagger-config",
+        "/swagger-ui.html",
+        "/swagger-ui/index.html",
+        "/swagger-ui/swagger-initializer.js",
+        "/swagger-ui/swagger-ui.css",
+        "/swagger-ui/index.css",
+        "/swagger-ui/swagger-ui-bundle.js",
+        "/swagger-ui/swagger-ui-standalone-preset.js",
+        "/swagger-ui/favicon-16x16.png",
+        "/swagger-ui/favicon-32x32.png"
+    );
 
     private TokenVerifier verifier;
     private Set<String> operators;
@@ -146,19 +161,22 @@ public final class SnowmanAccessFilter implements Filter {
         reply.setHeader("Cache-Control", "no-store");
         reply.setHeader("X-Content-Type-Options", "nosniff");
 
-        String action = action(http);
-        boolean privileged = !"read_status".equals(action);
+        boolean publicRead = "GET".equals(http.getMethod()) && PUBLIC_READ_PATHS.contains(http.getRequestURI());
+        String action = publicRead ? "public_status_docs" : action(http);
+        boolean privileged = !publicRead && !"read_status".equals(action);
         String subject = null;
         String outcome = "denied";
         try {
-            String token = bearer(http);
-            if (token != null) {
-                subject = verifier.verify(token);
+            if (!publicRead) {
+                String token = bearer(http);
+                if (token != null) {
+                    subject = verifier.verify(token);
+                }
             }
-            if (subject == null) {
+            if (!publicRead && subject == null) {
                 reply.setHeader("WWW-Authenticate", "Bearer");
                 reply.sendError(401);
-            } else if (!administrators.contains(subject) && (privileged || !operators.contains(subject))) {
+            } else if (!publicRead && !administrators.contains(subject) && (privileged || !operators.contains(subject))) {
                 reply.sendError(403);
             } else {
                 try {

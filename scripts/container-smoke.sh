@@ -87,6 +87,11 @@ probe_up() {
     [[ "$(curl -fsS --max-time 4 -H "$operator_header" "$base/health" | jq -c .)" == '{"status":"UP"}' ]]
 }
 
+actuator_status() {
+    local probe=$1 expected=$2
+    [[ "$(curl -sS --max-time 5 -w ' %{http_code}' "$base/actuator/health/$probe")" == "$expected" ]]
+}
+
 reporting_cadence() {
     docker logs --timestamps "$app" 2>&1 | awk '
         /event=reporting_snapshot outcome=/ {
@@ -189,6 +194,21 @@ probe_denied() {
 retry 45 probe_denied
 [[ "$(curl -sS --max-time 4 -H 'Accept: application/json' "$base/health")" == '{"status":401,"message":"Request failed"}' ]]
 echo 'Packaged startup: unauthenticated health returns 401 with no verifier bypass'
+retry 45 actuator_status liveness '{"status":"UP"} 200'
+retry 45 actuator_status readiness '{"status":"UP"} 200'
+echo 'Actuator: unauthenticated liveness and readiness return HTTP 200 with status UP only'
+[[ "$(curl -sS --max-time 5 -o /dev/null -w '%{http_code}' "$base/actuator/health")" == 401 ]]
+curl -fsS --max-time 10 "$base/v3/api-docs" | jq -e '
+    (.openapi | startswith("3.")) and (.paths["/user/{userId}"].get != null) and
+    (.paths["/health"].get != null) and (.paths["/actuator/health/liveness"] == null)
+' >/dev/null
+[[ "$(curl -fsS --max-time 5 "$base/v3/api-docs/swagger-config" | jq -r .url)" == /v3/api-docs ]]
+swagger_html=$(curl -fsSL --max-time 5 "$base/swagger-ui.html")
+[[ "$swagger_html" == *'<title>Swagger UI</title>'* ]]
+for asset in swagger-initializer.js swagger-ui.css index.css swagger-ui-bundle.js swagger-ui-standalone-preset.js favicon-16x16.png favicon-32x32.png; do
+    [[ "$(curl -fsS --max-time 5 -o /dev/null -w '%{http_code}' "$base/swagger-ui/$asset")" == 200 ]]
+done
+echo 'OpenAPI: unauthenticated JSON describes Snowman REST paths and Swagger UI HTML, config, and assets load'
 require_exit 1 timeout 30s docker run --name "$occupied" --network "container:$app" \
     "${env_args[@]}" -e PORT=8085 "$image"
 [[ "$output" == *'BindException: Address already in use'* ]]
@@ -243,4 +263,7 @@ echo 'Quartz enabled: observed two reporting job intervals of 4–6 seconds'
 docker stop "$db" >/dev/null
 [[ "$(curl -sS --max-time 5 -H "$operator_header" -w ' %{http_code}' "$base/health")" == '{"status":"DOWN"} 503' ]]
 echo 'SQL outage: GET /health returns 503 {"status":"DOWN"}'
+actuator_status readiness '{"status":"DOWN"} 503'
+actuator_status liveness '{"status":"UP"} 200'
+echo 'SQL outage: Actuator readiness returns HTTP 503 DOWN while liveness remains HTTP 200 UP'
 stop_app
