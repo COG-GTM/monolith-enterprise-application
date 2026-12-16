@@ -268,6 +268,13 @@ jq -e '
     (.components.securitySchemes.snowmanBearer.scheme == "bearer") and
     (.paths | has("/health") and has("/app/info") and has("/user/{userId}") and
         (keys | all(startswith("/actuator/") | not)))' <<<"$openapi_json" >/dev/null
+jq -e '
+    (.paths["/user/create"].post |
+        (has("requestBody") | not) and
+        ([.parameters[].name] | sort) == ["email", "firstName", "password", "secondName", "userId", "username"] and
+        all(.parameters[]; .in == "query" and (.schema.type == "integer" or .schema.type == "string"))) and
+    (.paths["/client/new"].post.requestBody.content | has("application/json"))' <<<"$openapi_json" >/dev/null
+echo 'OpenAPI 3: user create documents flat query fields; client create still documents a JSON body'
 openapi_yaml=$(curl -fsS --max-time 10 -H "$admin_header" "$base/v3/api-docs.yaml")
 [[ "$openapi_yaml" == openapi:\ 3.* ]]
 for locale in fr-CA de-DE en-GB es-MX ja-JP zh-TW pt-BR; do
