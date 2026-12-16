@@ -41,7 +41,9 @@ public record RuntimeSettings(int port, Database database, Broker broker, Map<St
     }
 
     void configure(ConfigurableApplicationContext context) {
-        context.getEnvironment().getPropertySources().addFirst(new MapPropertySource("snowmanRuntime", properties));
+        var runtimeProperties = new HashMap<>(properties);
+        runtimeProperties.put("server.port", port);
+        context.getEnvironment().getPropertySources().addFirst(new MapPropertySource("snowmanRuntime", runtimeProperties));
         context.addBeanFactoryPostProcessor(factory -> factory.registerSingleton("snowmanSettings", this));
     }
 
