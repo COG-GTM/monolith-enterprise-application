@@ -10,6 +10,7 @@ import com.mycompany.entapp.snowman.domain.repository.ProjectRepository;
 import com.mycompany.entapp.snowman.domain.service.ProjectService;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 @Service
 public class ProjectServiceImpl implements ProjectService {
@@ -18,6 +19,7 @@ public class ProjectServiceImpl implements ProjectService {
     private ProjectRepository projectRepository;
 
     @Override
+    @Transactional(readOnly = true)
     public Project getProject(int projectId) {
         return projectRepository.findProject(projectId);
     }
