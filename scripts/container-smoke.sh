@@ -267,10 +267,11 @@ retry 45 probe_up
 echo 'Default startup port: 8090'
 retry 18 reporting_cadence
 echo 'Quartz enabled: observed two reporting job intervals of 4–6 seconds'
+actuator_status readiness '{"status":"UP"} 200'
 docker stop "$db" >/dev/null
 [[ "$(curl -sS --max-time 5 -H "$operator_header" -w ' %{http_code}' "$base/health")" == '{"status":"DOWN"} 503' ]]
 echo 'SQL outage: GET /health returns 503 {"status":"DOWN"}'
-actuator_status readiness '{"status":"DOWN"} 503'
+retry 8 actuator_status readiness '{"status":"DOWN"} 503'
 actuator_status liveness '{"status":"UP"} 200'
 echo 'SQL outage: Actuator readiness returns HTTP 503 DOWN while liveness remains HTTP 200 UP'
 stop_app
