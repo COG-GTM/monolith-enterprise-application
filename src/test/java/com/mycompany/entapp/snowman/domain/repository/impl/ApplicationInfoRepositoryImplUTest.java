@@ -16,6 +16,7 @@ import org.mockito.Mockito;
 import org.mockito.junit.jupiter.MockitoExtension;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 
@@ -48,6 +49,22 @@ public class ApplicationInfoRepositoryImplUTest {
 
         assertFalse(appInfoMap.isEmpty());
         assertEquals(appInfoMap.entrySet().iterator().next().getValue(), appInfo);
+    }
+
+    @Test
+    public void testGetAppInfoMap_shouldReloadAfterMissingRowIsRestored() {
+        AppInfo appInfo = new AppInfo();
+        appInfo.setId(1);
+        appInfo.setVersion("1.0.0");
+
+        Mockito.when(applicationInfoDao.loadApplicationInfos())
+                .thenReturn(Collections.emptyList(), Collections.emptyList(), Collections.singletonList(appInfo));
+
+        classUnderTest.initialize();
+        assertTrue(classUnderTest.getAppInfoMap().isEmpty());
+        assertEquals(Collections.singletonMap(appInfo.getId(), appInfo), classUnderTest.getAppInfoMap());
+        assertEquals(Collections.singletonMap(appInfo.getId(), appInfo), classUnderTest.getAppInfoMap());
+        Mockito.verify(applicationInfoDao, Mockito.times(3)).loadApplicationInfos();
     }
 
 }
