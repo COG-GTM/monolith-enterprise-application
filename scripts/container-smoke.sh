@@ -87,6 +87,19 @@ probe_up() {
     [[ "$(curl -fsS --max-time 4 -H "$operator_header" "$base/health" | jq -c .)" == '{"status":"UP"}' ]]
 }
 
+actuator_probe() {
+    local path=$1 status=$2 code=$3
+    local body="{\"status\":\"$status\"}"
+    if [[ -z "$path" ]]; then
+        body="{\"status\":\"$status\",\"groups\":[\"liveness\",\"readiness\"]}"
+    fi
+    [[ "$(curl -sS --max-time 5 -w ' %{http_code}' "$base/actuator/health$path")" == "$body $code" ]]
+}
+
+http_code() {
+    curl -sS --max-time 5 -o /dev/null -w '%{http_code}' "$@"
+}
+
 reporting_cadence() {
     docker logs --timestamps "$app" 2>&1 | awk '
         /event=reporting_snapshot outcome=/ {
@@ -189,6 +202,10 @@ probe_denied() {
 retry 45 probe_denied
 [[ "$(curl -sS --max-time 4 -H 'Accept: application/json' "$base/health")" == '{"status":401,"message":"Request failed"}' ]]
 echo 'Packaged startup: unauthenticated health returns 401 with no verifier bypass'
+retry 45 actuator_probe /readiness UP 200
+actuator_probe '' UP 200
+actuator_probe /liveness UP 200
+echo 'Actuator: all three anonymous probes return UP/200 without component details'
 require_exit 1 timeout 30s docker run --name "$occupied" --network "container:$app" \
     "${env_args[@]}" -e PORT=8085 "$image"
 [[ "$output" == *'BindException: Address already in use'* ]]
@@ -207,6 +224,25 @@ admin_header='Authorization: Bearer local.synthetic.admin'
 run_app 8085 fixture -e PORT=8085
 retry 45 probe_up
 echo 'Authenticated readiness: GET /health on PORT=8085 returns 200 {"status":"UP"}'
+for path in /actuator /actuator/env /actuator/metrics /actuator/health/snowmanDatabase \
+    /swagger-ui.html /swagger-ui/index.html; do
+    [[ "$(http_code "$base$path")" == 401 ]]
+    [[ "$(http_code -H "$admin_header" "$base$path")" == 404 ]]
+done
+[[ "$(http_code -X POST "$base/actuator/health")" == 401 ]]
+echo 'Exposure: no Actuator discovery, environment, metrics, or component endpoint; no Swagger UI'
+for path in /v3/api-docs /v3/api-docs.yaml; do
+    [[ "$(http_code "$base$path")" == 401 ]]
+    [[ "$(http_code -H "$operator_header" "$base$path")" == 403 ]]
+done
+curl -fsS --max-time 10 -H "$admin_header" "$base/v3/api-docs" | jq -e '
+    (.openapi | startswith("3.")) and
+    (.components.securitySchemes.snowmanBearer.scheme == "bearer") and
+    (.paths | has("/health") and has("/app/info") and has("/user/{userId}") and
+        (keys | all(startswith("/actuator/") | not)))' >/dev/null
+openapi_yaml=$(curl -fsS --max-time 10 -H "$admin_header" "$base/v3/api-docs.yaml")
+[[ "$openapi_yaml" == openapi:\ 3.* ]]
+echo 'OpenAPI 3: JSON and YAML require an administrator; JSON documents the existing REST API, not Actuator'
 [[ "$(curl -fsS -H "$operator_header" "$base/app/info" | jq -r .version)" == 1.0.0 ]]
 [[ "$(curl -sS -H "$operator_header" -o /dev/null -w '%{http_code}' "$base/user/4")" == 403 ]]
 [[ "$(curl -fsS -H "$admin_header" "$base/user/4" | jq -c 'keys')" == '["userId","username"]' ]]
@@ -243,4 +279,8 @@ echo 'Quartz enabled: observed two reporting job intervals of 4–6 seconds'
 docker stop "$db" >/dev/null
 [[ "$(curl -sS --max-time 5 -H "$operator_header" -w ' %{http_code}' "$base/health")" == '{"status":"DOWN"} 503' ]]
 echo 'SQL outage: GET /health returns 503 {"status":"DOWN"}'
+actuator_probe '' DOWN 503
+actuator_probe /readiness DOWN 503
+actuator_probe /liveness UP 200
+echo 'SQL outage: Actuator health and readiness return DOWN/503; liveness stays UP/200'
 stop_app

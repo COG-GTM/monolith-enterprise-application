@@ -15,8 +15,11 @@ import org.eclipse.jetty.ee10.servlet.FilterHolder;
 import org.eclipse.jetty.ee10.servlet.ServletContextHandler;
 import org.eclipse.jetty.ee10.servlet.ServletHolder;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 
 import jakarta.servlet.DispatcherType;
+import jakarta.servlet.FilterChain;
 import jakarta.servlet.http.HttpServlet;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
@@ -40,6 +43,10 @@ import java.util.logging.LogRecord;
 import java.util.logging.Logger;
 
 import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.when;
 
 public class SnowmanAccessFilterUTest {
 
@@ -100,6 +107,42 @@ public class SnowmanAccessFilterUTest {
         String payload = encode("{\"aud\":\"https://app.invalid\",\"sub\":\"1001\",\"iat\":1,\"exp\":2}");
         assertNull(verifier.verify(tooDeep + "." + payload + ".eA"));
         assertNull(verifier.verify(header + "." + tooDeep + ".eA"));
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+        "GET, /actuator/health, true",
+        "GET, /actuator/health/liveness, true",
+        "GET, /actuator/health/readiness, true",
+        "POST, /actuator/health, false",
+        "GET, /actuator/health/liveness/, false",
+        "GET, /actuator/health/snowmanDatabase, false",
+        "GET, /actuator/env, false",
+        "GET, /v3/api-docs, false",
+        "GET, /v3/api-docs.yaml, false"
+    })
+    void onlyExactGetProbesBypassTheTokenVerifier(String method, String path, boolean publicProbe)
+        throws Exception {
+        var verifier = mock(SnowmanAccessFilter.TokenVerifier.class);
+        var request = mock(HttpServletRequest.class);
+        var response = mock(HttpServletResponse.class);
+        var chain = mock(FilterChain.class);
+        when(request.getMethod()).thenReturn(method);
+        when(request.getRequestURI()).thenReturn(path);
+        when(request.getHeaders("Authorization"))
+            .thenReturn(Collections.enumeration(Collections.singleton("Bearer invalid.test.token")));
+
+        new SnowmanAccessFilter(verifier, Collections.emptySet(), Collections.emptySet())
+            .doFilter(request, response, chain);
+
+        if (publicProbe) {
+            verifyNoInteractions(verifier);
+            verify(chain).doFilter(request, response);
+        } else {
+            verify(verifier).verify("invalid.test.token");
+            verify(response).sendError(401);
+            verifyNoInteractions(chain);
+        }
     }
 
     @Test

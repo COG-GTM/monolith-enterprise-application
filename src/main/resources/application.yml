@@ -27,3 +27,42 @@ spring:
       - org.springframework.boot.autoconfigure.jms.JmsAutoConfiguration
       - org.springframework.boot.autoconfigure.quartz.QuartzAutoConfiguration
       - org.springframework.boot.autoconfigure.web.servlet.error.ErrorMvcAutoConfiguration
+
+management:
+  endpoint:
+    health:
+      access: read-only
+      show-details: never
+      show-components: never
+      probes:
+        enabled: true
+        add-additional-paths: false
+      group:
+        liveness:
+          include: livenessState
+        readiness:
+          include: readinessState,snowmanDatabase
+  endpoints:
+    access:
+      default: none
+    web:
+      base-path: /actuator
+      discovery:
+        enabled: false
+      exposure:
+        include: health
+    jmx:
+      exposure:
+        exclude: "*"
+  health:
+    defaults:
+      enabled: false
+
+springdoc:
+  api-docs:
+    enabled: true
+    path: /v3/api-docs
+  packages-to-scan: com.mycompany.entapp.snowman.infrastructure
+  show-actuator: false
+  swagger-ui:
+    enabled: false

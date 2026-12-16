@@ -147,18 +147,22 @@ public final class SnowmanAccessFilter implements Filter {
         reply.setHeader("X-Content-Type-Options", "nosniff");
 
         String action = action(http);
-        boolean privileged = !"read_status".equals(action);
+        boolean publicProbe = "read_probe".equals(action);
+        boolean privileged = !publicProbe && !"read_status".equals(action);
         String subject = null;
         String outcome = "denied";
         try {
-            String token = bearer(http);
-            if (token != null) {
-                subject = verifier.verify(token);
+            if (!publicProbe) {
+                String token = bearer(http);
+                if (token != null) {
+                    subject = verifier.verify(token);
+                }
             }
-            if (subject == null) {
+            if (!publicProbe && subject == null) {
                 reply.setHeader("WWW-Authenticate", "Bearer");
                 reply.sendError(401);
-            } else if (!administrators.contains(subject) && (privileged || !operators.contains(subject))) {
+            } else if (!publicProbe && !administrators.contains(subject)
+                && (privileged || !operators.contains(subject))) {
                 reply.sendError(403);
             } else {
                 try {
@@ -204,8 +208,17 @@ public final class SnowmanAccessFilter implements Filter {
 
     private static String action(HttpServletRequest request) {
         String path = request.getRequestURI();
-        if ("GET".equals(request.getMethod()) && ("/health".equals(path) || "/app/info".equals(path))) {
-            return "read_status";
+        if ("GET".equals(request.getMethod())) {
+            if ("/actuator/health".equals(path) || "/actuator/health/liveness".equals(path)
+                || "/actuator/health/readiness".equals(path)) {
+                return "read_probe";
+            }
+            if ("/health".equals(path) || "/app/info".equals(path)) {
+                return "read_status";
+            }
+        }
+        if ("/v3/api-docs".equals(path) || "/v3/api-docs.yaml".equals(path)) {
+            return "read_api_docs";
         }
         if (path.startsWith("/user/") || "/user".equals(path)) {
             return "user_admin";

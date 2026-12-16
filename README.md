@@ -14,6 +14,7 @@
 - [Caching](#caching)
 - [Uber Jar](#uber-jar)
 - [Embedded Jetty](#embedded-jetty)
+- [Health probes and OpenAPI](#health-probes-and-openapi)
 - [Database Migration](#database-migration)
 - [Scalability](#scalability)
 - [Clustering](#clustering)
@@ -138,6 +139,27 @@ or a Web/JSP Container (Tomcat, Jetty, UnderTow), we embed a HTTP listener into 
 
 All dependencies are bundled/packaged together in an Uber jar file so it works. This means it is therefore
 wasn't necessary required to be provided with specific JavaEE dependencies from the JavaEE platform.
+
+### Health probes and OpenAPI
+
+Snowman exposes three token-free `GET` probes on the application port. These do not
+bypass any deployment ingress authentication.
+
+| Path | What it checks |
+| --- | --- |
+| `/actuator/health` | Overall application health, including database health |
+| `/actuator/health/liveness` | Application liveness only (independent of the database) |
+| `/actuator/health/readiness` | Whether the application is accepting traffic and the Snowman database is usable |
+
+Probes return a status (plus the public group names on overall health), with
+HTTP 503 when down or not ready. Actuator
+discovery, component details, and all other Actuator endpoints are disabled.
+The legacy `/health` and `/app/info` endpoints still require an operator or
+administrator token; other existing API authorization rules are unchanged.
+
+The OpenAPI 3 document is available at `/v3/api-docs` (JSON) and
+`/v3/api-docs.yaml` (YAML). Both require a Snowman administrator bearer token.
+The document describes the REST API, not the Actuator probes. Swagger UI is disabled.
 
 ### <a name="database-migration"></a>Database Migration
 
