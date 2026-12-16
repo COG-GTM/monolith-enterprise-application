@@ -5,6 +5,7 @@ import org.junit.jupiter.api.condition.EnabledOnOs;
 import org.junit.jupiter.api.condition.OS;
 import org.junit.jupiter.api.io.TempDir;
 
+import java.io.File;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -35,10 +36,14 @@ class SnowmanLauncherITest {
 
     private void assertLaunch(int exitCode, String expectedOutput, String... command)
             throws IOException, InterruptedException {
-        Process process = new ProcessBuilder(command)
+        ProcessBuilder builder = new ProcessBuilder(command)
                 .directory(workingDirectory.toFile())
-                .redirectErrorStream(true)
-                .start();
+                .redirectErrorStream(true);
+        var environment = builder.environment();
+        String javaBin = Path.of(System.getProperty("java.home"), "bin").toString();
+        String path = environment.get("PATH");
+        environment.put("PATH", path == null || path.isEmpty() ? javaBin : javaBin + File.pathSeparator + path);
+        Process process = builder.start();
         try {
             assertTrue(process.waitFor(15, TimeUnit.SECONDS), "Launcher did not exit");
             String output = new String(process.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
