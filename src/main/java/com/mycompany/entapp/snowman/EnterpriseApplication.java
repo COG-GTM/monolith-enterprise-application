@@ -5,6 +5,7 @@
  */
 package com.mycompany.entapp.snowman;
 
+import com.mycompany.entapp.snowman.config.SnowmanApplicationConfig;
 import com.mycompany.entapp.snowman.infrastructure.rest.SnowmanAccessFilter;
 import com.mycompany.entapp.snowman.infrastructure.rest.SnowmanErrorHandler;
 import jakarta.servlet.DispatcherType;
@@ -15,7 +16,7 @@ import org.eclipse.jetty.ee10.servlet.ServletHolder;
 import org.eclipse.jetty.server.Server;
 import org.eclipse.jetty.server.ServerConnector;
 import org.eclipse.jetty.server.handler.GracefulHandler;
-import org.springframework.web.context.support.XmlWebApplicationContext;
+import org.springframework.web.context.support.AnnotationConfigWebApplicationContext;
 import org.springframework.web.servlet.DispatcherServlet;
 
 import java.util.EnumSet;
@@ -53,8 +54,8 @@ public class EnterpriseApplication {
         connector.setPort(settings.port());
         server.addConnector(connector);
 
-        XmlWebApplicationContext spring = new XmlWebApplicationContext();
-        spring.setConfigLocation("classpath:/META-INF/application-context.xml");
+        var spring = new AnnotationConfigWebApplicationContext();
+        spring.register(SnowmanApplicationConfig.class);
         settings.configure(spring);
 
         ServletContextHandler web = new ServletContextHandler();
@@ -78,7 +79,7 @@ public class EnterpriseApplication {
         server.join();
     }
 
-    private static void stop(Server server, XmlWebApplicationContext spring) {
+    private static void stop(Server server, AnnotationConfigWebApplicationContext spring) {
         try {
             try {
                 server.stop();

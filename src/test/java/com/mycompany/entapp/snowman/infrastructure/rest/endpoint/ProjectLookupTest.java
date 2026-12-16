@@ -1,5 +1,6 @@
 package com.mycompany.entapp.snowman.infrastructure.rest.endpoint;
 
+import com.mycompany.entapp.snowman.config.DatabaseConfig;
 import com.mycompany.entapp.snowman.domain.model.Project;
 import com.mycompany.entapp.snowman.domain.repository.impl.ProjectRepositoryImpl;
 import com.mycompany.entapp.snowman.domain.service.impl.ProjectServiceImpl;
@@ -8,12 +9,13 @@ import org.hibernate.Transaction;
 import org.hibernate.engine.jdbc.spi.JdbcCoordinator;
 import org.hibernate.engine.spi.SessionFactoryImplementor;
 import org.hibernate.engine.spi.SessionImplementor;
+import org.hibernate.engine.transaction.jta.platform.internal.NoJtaPlatform;
+import org.hibernate.engine.transaction.jta.platform.spi.JtaPlatform;
 import org.hibernate.resource.jdbc.spi.LogicalConnectionImplementor;
 import org.hibernate.resource.jdbc.spi.PhysicalConnectionHandlingMode;
 import org.hibernate.service.spi.ServiceRegistryImplementor;
 import org.junit.jupiter.api.Test;
-import org.springframework.context.annotation.AnnotationConfigUtils;
-import org.springframework.context.support.GenericXmlApplicationContext;
+import org.springframework.context.annotation.AnnotationConfigApplicationContext;
 import org.springframework.orm.hibernate5.SpringSessionContext;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 
@@ -47,20 +49,22 @@ class ProjectLookupTest {
             return project;
         });
         var factory = mock(SessionFactoryImplementor.class);
-        when(factory.getServiceRegistry()).thenReturn(mock(ServiceRegistryImplementor.class));
+        var services = mock(ServiceRegistryImplementor.class);
+        when(services.getService(JtaPlatform.class)).thenReturn(NoJtaPlatform.INSTANCE);
+        when(factory.getServiceRegistry()).thenReturn(services);
         var currentSession = new SpringSessionContext(factory);
         when(factory.getCurrentSession()).thenAnswer(invocation -> currentSession.currentSession());
         when(factory.openSession()).thenReturn(session);
 
-        try (var context = new GenericXmlApplicationContext()) {
-            context.load("classpath:META-INF/application-context-db.xml");
-            context.registerBean("dataSource", DataSource.class, () -> mock(DataSource.class));
-            context.registerBean("sessionFactory", SessionFactoryImplementor.class, () -> factory);
-            context.registerBean(ProjectDaoImpl.class);
-            context.registerBean(ProjectRepositoryImpl.class);
-            context.registerBean(ProjectServiceImpl.class);
-            context.registerBean(ProjectRestEndpoint.class);
-            AnnotationConfigUtils.registerAnnotationConfigProcessors(context);
+        try (var context = new AnnotationConfigApplicationContext()) {
+            context.register(DatabaseConfig.class, ProjectDaoImpl.class, ProjectRepositoryImpl.class,
+                    ProjectServiceImpl.class, ProjectRestEndpoint.class);
+            context.addBeanFactoryPostProcessor(beanFactory -> {
+                context.removeBeanDefinition("dataSource");
+                context.removeBeanDefinition("sessionFactory");
+                context.registerBean("dataSource", DataSource.class, () -> mock(DataSource.class));
+                context.registerBean("sessionFactory", SessionFactoryImplementor.class, () -> factory);
+            });
             context.refresh();
 
             var response = context.getBean(ProjectRestEndpoint.class).getProject(41);

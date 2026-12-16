@@ -1,7 +1,8 @@
 package com.mycompany.entapp.snowman;
 
+import com.mycompany.entapp.snowman.config.RestClientConfig;
 import org.junit.jupiter.api.Test;
-import org.springframework.context.support.GenericXmlApplicationContext;
+import org.springframework.context.annotation.AnnotationConfigApplicationContext;
 import org.springframework.context.support.PropertySourcesPlaceholderConfigurer;
 import org.springframework.web.client.ResourceAccessException;
 import org.springframework.web.client.RestTemplate;
@@ -125,8 +126,8 @@ public class RuntimeSettingsTest {
         var settings = RuntimeSettings.load(env, null);
         assertEquals(900, settings.properties().get("client.system.connectTimeout"));
         try (var server = new ServerSocket(0, 1, InetAddress.getByName("127.0.0.1"));
-             var context = new GenericXmlApplicationContext()) {
-            context.load("classpath:META-INF/application-context-rest.xml");
+             var context = new AnnotationConfigApplicationContext()) {
+            context.register(RestClientConfig.class);
             settings.configure(context);
             context.registerBean(PropertySourcesPlaceholderConfigurer.class);
             context.refresh();

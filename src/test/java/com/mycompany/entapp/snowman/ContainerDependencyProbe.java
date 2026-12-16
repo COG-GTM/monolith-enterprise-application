@@ -1,5 +1,7 @@
 package com.mycompany.entapp.snowman;
 
+import com.mycompany.entapp.snowman.config.DatabaseConfig;
+import com.mycompany.entapp.snowman.config.MessagingConfig;
 import com.mycompany.entapp.snowman.infrastructure.db.dao.ClientDao;
 import com.mycompany.entapp.snowman.infrastructure.db.dao.ProjectDao;
 import com.mycompany.entapp.snowman.infrastructure.messaging.adapter.InvoiceSystemAdapter;
@@ -14,8 +16,7 @@ import jakarta.jms.ObjectMessage;
 import jakarta.jms.Session;
 import jakarta.jms.TextMessage;
 import org.apache.activemq.ActiveMQConnectionFactory;
-import org.springframework.context.annotation.ClassPathBeanDefinitionScanner;
-import org.springframework.context.support.GenericXmlApplicationContext;
+import org.springframework.context.annotation.AnnotationConfigApplicationContext;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
@@ -33,12 +34,10 @@ public class ContainerDependencyProbe {
             EnterpriseApplication.serve(RuntimeSettings.load(System.getenv(), null), SmokeAccessFixture.filter());
             return;
         }
-        try (var context = new GenericXmlApplicationContext()) {
+        try (var context = new AnnotationConfigApplicationContext()) {
             RuntimeSettings.load(System.getenv(), null).configure(context);
-            context.load("classpath:META-INF/application-context-db.xml",
-                    "classpath:META-INF/application-context-messaging.xml");
-            var scanner = new ClassPathBeanDefinitionScanner(context);
-            scanner.scan("com.mycompany.entapp.snowman.infrastructure.db.dao.impl",
+            context.register(DatabaseConfig.class, MessagingConfig.class);
+            context.scan("com.mycompany.entapp.snowman.infrastructure.db.dao.impl",
                     "com.mycompany.entapp.snowman.infrastructure.messaging.adapter");
             context.refresh();
 
