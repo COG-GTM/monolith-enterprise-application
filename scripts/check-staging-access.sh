@@ -17,6 +17,11 @@ umask 077
 [[ $SNOWMAN_MISSING_USER_ID =~ ^[1-9][0-9]{0,9}$ ]]
 (( SNOWMAN_MISSING_USER_ID <= 2147483647 ))
 [[ $SNOWMAN_MISSING_USER_ID != "$SNOWMAN_FIXTURE_ID" ]]
+wave4_checks=${SNOWMAN_CHECK_WAVE4-1}
+case "$wave4_checks" in
+    0|1) ;;
+    *) printf 'SNOWMAN_CHECK_WAVE4 must be 0 or 1\n' >&2; exit 2 ;;
+esac
 body=$(mktemp)
 trap 'rm -f "$body"' EXIT
 
@@ -41,8 +46,12 @@ check() {
     [[ $status =~ ^($expected)$ ]]
 }
 
-probe_paths=(/actuator/health /actuator/health/liveness /actuator/health/readiness)
-docs_paths=(/v3/api-docs /v3/api-docs.yaml)
+probe_paths=()
+docs_paths=()
+if [[ $wave4_checks == 1 ]]; then
+    probe_paths=(/actuator/health /actuator/health/liveness /actuator/health/readiness)
+    docs_paths=(/v3/api-docs /v3/api-docs.yaml)
+fi
 wave4_paths=("${probe_paths[@]}" "${docs_paths[@]}")
 
 check anonymous '401|403' GET /health '' ''
@@ -89,10 +98,12 @@ for path in "${probe_paths[@]}"; do
     check "admin $path" 200 GET "$path" "$admin_ingress" "$admin_app"
     jq -e '. == {status: "UP"}' "$body" >/dev/null
 done
-check admin_openapi_json 200 GET /v3/api-docs "$admin_ingress" "$admin_app"
-jq -e '(.openapi | startswith("3.")) and ([.servers[].url] == ["/"])' "$body" >/dev/null
-check admin_openapi_yaml 200 GET /v3/api-docs.yaml "$admin_ingress" "$admin_app"
-grep -qE '^openapi: 3\.' "$body"
+if [[ $wave4_checks == 1 ]]; then
+    check admin_openapi_json 200 GET /v3/api-docs "$admin_ingress" "$admin_app"
+    jq -e '(.openapi | startswith("3.")) and ([.servers[].url] == ["/"])' "$body" >/dev/null
+    check admin_openapi_yaml 200 GET /v3/api-docs.yaml "$admin_ingress" "$admin_app"
+    grep -qE '^openapi: 3\.' "$body"
+fi
 check admin_user 200 GET "/user/$SNOWMAN_FIXTURE_ID" "$admin_ingress" "$admin_app"
 jq -e --argjson id "$SNOWMAN_FIXTURE_ID" --arg username "$SNOWMAN_FIXTURE_USERNAME" \
     '. == {userId: $id, username: $username}' "$body" >/dev/null
