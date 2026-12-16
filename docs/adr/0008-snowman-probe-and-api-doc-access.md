@@ -102,6 +102,18 @@ None. Existing pilot ARB decisions and sign-off gates are not waived.
 - Risks: Internal API metadata is visible to callers admitted by ingress without an app token; excessive readiness requests can consume SQL connections.
 - Follow-ups: Validate reachability and probe cadence in private staging after approval.
 
+## Known pre-existing behavior (unchanged)
+
+- The legacy `/project` and `/cache` handlers declare no HTTP method
+  constraint, and generated OpenAPI operations include OPTIONS. This PR does
+  not restrict verbs or change the filter rules for those routes.
+- `ProjectResource` still binds form fields to `java.util.Date` without an
+  explicit ISO date binding rule. The legacy update route remains the literal
+  `/project/update}` spelling.
+- Generated response documentation defaults to 200 for these unannotated
+  operations. That is a documentation limitation, not a change to the
+  status codes returned by the existing handlers or filter.
+
 ## Open questions
 
 - Platform and Security to confirm the probe transport and ingress route policy for documentation; the owner to confirm latency target, peak probe load, usage cost, and on-call/alert settings before ARB.
