@@ -3,7 +3,12 @@ set +x
 set -euo pipefail
 umask 077
 
-: "${SNOWMAN_URL:?set the private staging Cloud Run service URL}"
+if [[ -n ${candidate_url:-} ]]; then
+    : "${service_url:?set the untagged Cloud Run service URL when using candidate_url}"
+else
+    service_url=${SNOWMAN_URL:?set the private staging Cloud Run service URL}
+    candidate_url=$service_url
+fi
 : "${SNOWMAN_TOKEN_AUDIENCE:?set the configured application audience}"
 : "${SNOWMAN_OPERATOR_SA:?set the operator service account email}"
 : "${SNOWMAN_ADMIN_SA:?set the administrator service account email}"
@@ -13,7 +18,7 @@ umask 077
 : "${SNOWMAN_FIXTURE_USERNAME:?set the expected synthetic username}"
 : "${SNOWMAN_MISSING_USER_ID:?set a positive user id confirmed absent from the staging database}"
 
-[[ $SNOWMAN_URL =~ ^https://[a-zA-Z0-9.-]+$ && $SNOWMAN_FIXTURE_ID =~ ^[0-9]+$ ]]
+[[ $candidate_url =~ ^https://[a-zA-Z0-9.-]+$ && $service_url =~ ^https://[a-zA-Z0-9.-]+$ && $SNOWMAN_FIXTURE_ID =~ ^[0-9]+$ ]]
 [[ $SNOWMAN_MISSING_USER_ID =~ ^[1-9][0-9]{0,9}$ ]]
 (( SNOWMAN_MISSING_USER_ID <= 2147483647 ))
 [[ $SNOWMAN_MISSING_USER_ID != "$SNOWMAN_FIXTURE_ID" ]]
@@ -35,7 +40,7 @@ check() {
                 printf 'header = "Authorization: Bearer %s"\n' "$application"
             fi
         } | curl --disable --config - --silent --show-error --max-time 30 --output "$body" \
-            --request "$method" --write-out '%{http_code}' "$SNOWMAN_URL$path"
+            --request "$method" --write-out '%{http_code}' "$candidate_url$path"
     )
     printf '%s: HTTP %s\n' "$label" "$status"
     [[ $status =~ ^($expected)$ ]]
@@ -46,11 +51,11 @@ check anonymous_liveness '401|403' GET /actuator/health/liveness '' ''
 check anonymous_readiness '401|403' GET /actuator/health/readiness '' ''
 check anonymous_api_docs '401|403' GET /v3/api-docs '' ''
 check anonymous_swagger_ui '401|403' GET /swagger-ui.html '' ''
-non_invoker=$(token "$SNOWMAN_NON_INVOKER_SA" "$SNOWMAN_URL")
+non_invoker=$(token "$SNOWMAN_NON_INVOKER_SA" "$service_url")
 check missing_invoker 403 GET /health "$non_invoker" ''
 unset non_invoker
 
-operator_ingress=$(token "$SNOWMAN_OPERATOR_SA" "$SNOWMAN_URL")
+operator_ingress=$(token "$SNOWMAN_OPERATOR_SA" "$service_url")
 operator_app=$(token "$SNOWMAN_OPERATOR_SA" "$SNOWMAN_TOKEN_AUDIENCE")
 check invoker_liveness 200 GET /actuator/health/liveness "$operator_ingress" ''
 check invoker_readiness 200 GET /actuator/health/readiness "$operator_ingress" ''
@@ -65,12 +70,12 @@ check operator_user_denied 403 GET "/user/$SNOWMAN_FIXTURE_ID" "$operator_ingres
 check operator_cache_denied 403 GET /cache/ab660-probe/clear "$operator_ingress" "$operator_app"
 unset operator_ingress operator_app
 
-unassigned_ingress=$(token "$SNOWMAN_UNASSIGNED_SA" "$SNOWMAN_URL")
+unassigned_ingress=$(token "$SNOWMAN_UNASSIGNED_SA" "$service_url")
 unassigned_app=$(token "$SNOWMAN_UNASSIGNED_SA" "$SNOWMAN_TOKEN_AUDIENCE")
 check unassigned_role 403 GET /health "$unassigned_ingress" "$unassigned_app"
 unset unassigned_ingress unassigned_app
 
-admin_ingress=$(token "$SNOWMAN_ADMIN_SA" "$SNOWMAN_URL")
+admin_ingress=$(token "$SNOWMAN_ADMIN_SA" "$service_url")
 admin_app=$(token "$SNOWMAN_ADMIN_SA" "$SNOWMAN_TOKEN_AUDIENCE")
 check admin_user 200 GET "/user/$SNOWMAN_FIXTURE_ID" "$admin_ingress" "$admin_app"
 jq -e --argjson id "$SNOWMAN_FIXTURE_ID" --arg username "$SNOWMAN_FIXTURE_USERNAME" \
