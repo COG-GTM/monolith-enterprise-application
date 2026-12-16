@@ -1,0 +1,16 @@
+spring:
+  datasource:
+    url: jdbc:h2:mem:snowman;MODE=MySQL;NON_KEYWORDS=USER;DB_CLOSE_DELAY=-1
+    username: sa
+  liquibase:
+    enabled: true
+    change-log: classpath:/src/main/resources/db/liquibase-changelog-schema.xml
+
+scheduler:
+  enabled: false
+
+client:
+  system:
+    url: http://localhost:1
+    connectTimeout: 100
+    readTimeout: 100
