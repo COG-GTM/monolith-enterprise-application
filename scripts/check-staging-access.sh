@@ -41,9 +41,17 @@ check() {
     [[ $status =~ ^($expected)$ ]]
 }
 
+probe_paths=(/actuator/health /actuator/health/liveness /actuator/health/readiness)
+docs_paths=(/v3/api-docs /v3/api-docs.yaml)
+wave4_paths=("${probe_paths[@]}" "${docs_paths[@]}")
+
 check anonymous '401|403' GET /health '' ''
 non_invoker=$(token "$SNOWMAN_NON_INVOKER_SA" "$SNOWMAN_URL")
 check missing_invoker 403 GET /health "$non_invoker" ''
+for path in "${wave4_paths[@]}"; do
+    check "anonymous $path" '401|403' GET "$path" '' ''
+    check "missing_invoker $path" 403 GET "$path" "$non_invoker" ''
+done
 unset non_invoker
 
 operator_ingress=$(token "$SNOWMAN_OPERATOR_SA" "$SNOWMAN_URL")
@@ -53,6 +61,16 @@ check invalid_app_token 401 GET /health "$operator_ingress" 'invalid.token.signa
 check wrong_app_audience 401 GET /health "$operator_ingress" "$operator_ingress"
 check operator_health 200 GET /health "$operator_ingress" "$operator_app"
 jq -e '.status == "UP"' "$body" >/dev/null
+for path in "${wave4_paths[@]}"; do
+    check "missing_app_token $path" 401 GET "$path" "$operator_ingress" ''
+done
+for path in "${probe_paths[@]}"; do
+    check "operator $path" 200 GET "$path" "$operator_ingress" "$operator_app"
+    jq -e '. == {status: "UP"}' "$body" >/dev/null
+done
+for path in "${docs_paths[@]}"; do
+    check "operator_denied $path" 403 GET "$path" "$operator_ingress" "$operator_app"
+done
 check operator_user_denied 403 GET "/user/$SNOWMAN_FIXTURE_ID" "$operator_ingress" "$operator_app"
 check operator_cache_denied 403 GET /cache/ab660-probe/clear "$operator_ingress" "$operator_app"
 unset operator_ingress operator_app
@@ -60,10 +78,21 @@ unset operator_ingress operator_app
 unassigned_ingress=$(token "$SNOWMAN_UNASSIGNED_SA" "$SNOWMAN_URL")
 unassigned_app=$(token "$SNOWMAN_UNASSIGNED_SA" "$SNOWMAN_TOKEN_AUDIENCE")
 check unassigned_role 403 GET /health "$unassigned_ingress" "$unassigned_app"
+for path in "${wave4_paths[@]}"; do
+    check "unassigned_role $path" 403 GET "$path" "$unassigned_ingress" "$unassigned_app"
+done
 unset unassigned_ingress unassigned_app
 
 admin_ingress=$(token "$SNOWMAN_ADMIN_SA" "$SNOWMAN_URL")
 admin_app=$(token "$SNOWMAN_ADMIN_SA" "$SNOWMAN_TOKEN_AUDIENCE")
+for path in "${probe_paths[@]}"; do
+    check "admin $path" 200 GET "$path" "$admin_ingress" "$admin_app"
+    jq -e '. == {status: "UP"}' "$body" >/dev/null
+done
+check admin_openapi_json 200 GET /v3/api-docs "$admin_ingress" "$admin_app"
+jq -e '(.openapi | startswith("3.")) and ([.servers[].url] == ["/"])' "$body" >/dev/null
+check admin_openapi_yaml 200 GET /v3/api-docs.yaml "$admin_ingress" "$admin_app"
+grep -qE '^openapi: 3\.' "$body"
 check admin_user 200 GET "/user/$SNOWMAN_FIXTURE_ID" "$admin_ingress" "$admin_app"
 jq -e --argjson id "$SNOWMAN_FIXTURE_ID" --arg username "$SNOWMAN_FIXTURE_USERNAME" \
     '. == {userId: $id, username: $username}' "$body" >/dev/null

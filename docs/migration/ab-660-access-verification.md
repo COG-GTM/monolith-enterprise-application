@@ -27,13 +27,18 @@ impersonated by approved operators or runners. Application roles are not Cloud
 Run IAM/administrative roles. Cloud Run deployment and DB migrations use separate
 least-privilege identities with no application administrator assignment.
 
-| Caller | Cloud Run ingress | Exact `GET /health` and `GET /app/info` | All other application requests, including `/user`, `/cache`, employee/client/project records and mutations |
-| --- | --- | --- | --- |
-| Unauthenticated, non-invoker, or outside approved ingress | Denied before application | — | — |
-| Invoker with missing, invalid, expired, or wrong-audience app token | Allowed | App 401 | App 401 |
-| Invoker with verified app identity but no role | Allowed | App 403 | App 403 |
-| Assigned status operator | Allowed | Allowed | App 403 |
-| Assigned app administrator | Allowed | Allowed | Authorized; normal route and method handling still applies |
+| Caller | Cloud Run ingress | Exact GET status routes | GET `/v3/api-docs` and `/v3/api-docs.yaml` | Other application requests (business REST and cache) |
+| --- | --- | --- | --- | --- |
+| Unauthenticated, non-invoker, or outside approved ingress | Denied before application | — | — | — |
+| Invoker with missing, invalid, expired, or wrong-audience app token | Allowed | App 401 | App 401 | App 401 |
+| Invoker with verified app identity but no role | Allowed | App 403 | App 403 | App 403 |
+| Assigned status operator | Allowed | Allowed | App 403 | App 403 |
+| Assigned app administrator | Allowed | Allowed | Allowed | Authorized; normal route and method handling still applies |
+
+The status routes are `/health`, `/app/info`, `/actuator/health`,
+`/actuator/health/liveness`, and `/actuator/health/readiness`. All other Actuator
+requests return application HTTP 404 if they reach Snowman. Swagger UI is not
+available.
 
 Populate `SNOWMAN_OPERATOR_SUBJECTS` and `SNOWMAN_ADMIN_SUBJECTS` with disjoint
 comma-separated numeric IAM service account unique IDs (not emails). Get each
