@@ -6,7 +6,9 @@
 package com.mycompany.entapp.snowman.domain;
 
 import com.mycompany.entapp.snowman.domain.model.Project;
-import org.joda.time.DateTime;
+
+import java.time.Instant;
+import java.util.Date;
 
 public final class ProjectTestHelper {
 
@@ -17,8 +19,8 @@ public final class ProjectTestHelper {
         Project project = new Project();
         project.setId(1);
         project.setProjectTitle("Project");
-        project.setDateStarted(new DateTime(2018,1,1,12,0,0).toDate());
-        project.setDateEnded(new DateTime(2020,1,1,12,0,0).toDate());
+        project.setDateStarted(Date.from(Instant.parse("2018-01-01T12:00:00Z")));
+        project.setDateEnded(Date.from(Instant.parse("2020-01-01T12:00:00Z")));
         return project;
     }
 }

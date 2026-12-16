@@ -1,6 +1,6 @@
 package com.mycompany.entapp.snowman;
 
-import org.junit.Test;
+import org.junit.jupiter.api.Test;
 import org.springframework.context.support.GenericXmlApplicationContext;
 import org.springframework.context.support.PropertySourcesPlaceholderConfigurer;
 import org.springframework.web.client.ResourceAccessException;
@@ -15,10 +15,10 @@ import java.util.Map;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 
-import static org.junit.Assert.assertEquals;
-import static org.junit.Assert.assertNull;
-import static org.junit.Assert.assertThrows;
-import static org.junit.Assert.assertTrue;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 public class RuntimeSettingsTest {
     private static final Map<String, String> SETTINGS = Map.of(
@@ -97,7 +97,7 @@ public class RuntimeSettingsTest {
                     while (cause != null && !(cause instanceof SocketTimeoutException)) {
                         cause = cause.getCause();
                     }
-                    assertTrue("Expected a socket timeout in the JDBC exception chain", cause != null);
+                    assertTrue(cause != null, "Expected a socket timeout in the JDBC exception chain");
                 }
             }
         }
