@@ -12,8 +12,6 @@
         <property name="hibernateProperties">
             <props>
                 <prop key="hibernate.hbm2ddl.auto">validate</prop>
-                <prop key="hibernate.dialect">org.hibernate.dialect.MySQL8Dialect</prop>
-                <prop key="hibernate.id.new_generator_mappings">false</prop>
             </props>
         </property>
     </bean>
