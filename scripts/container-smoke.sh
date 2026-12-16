@@ -21,6 +21,8 @@ env_args=(
     -e CLIENT_SYSTEM_URL=http://client-system:8080/client-system
     -e SNOWMAN_SCHEDULER_ENABLED=false
 )
+probe_launcher=(-Dloader.path=/checks -Dloader.main=com.mycompany.entapp.snowman.ContainerDependencyProbe
+    -cp /app/snowman.jar org.springframework.boot.loader.launch.PropertiesLauncher)
 
 cleanup() {
     local status=$?
@@ -74,7 +76,7 @@ run_app() {
     local launcher=() args=()
     if [[ "$mode" == fixture ]]; then
         launcher=(-v "$PWD/target/test-classes:/checks:ro" --entrypoint java)
-        args=(-cp /app/snowman.jar:/checks com.mycompany.entapp.snowman.ContainerDependencyProbe serve)
+        args=("${probe_launcher[@]}" serve)
     fi
     docker run -d --name "$app" --network "$network" -p "127.0.0.1::$port" \
         "${env_args[@]}" "$@" "${launcher[@]}" "$image" "${args[@]}" >/dev/null
@@ -117,6 +119,9 @@ stop_app() {
 require_exit 2 docker run --rm "$image"
 [[ "$output" == 'Configuration error: Missing required environment variable JDBC_URL' ]]
 printf 'Missing config: %s\n' "$output"
+require_exit 2 docker run --rm "$image" migrate --unknown
+[[ "$output" == 'Configuration error: Usage: java -jar Snowman.jar [migrate [--local-demo]]' ]]
+printf 'Invalid command: %s\n' "$output"
 require_exit 2 docker run --rm -e PORT=0 "$image"
 [[ "$output" == 'Configuration error: PORT (or -Dport) must be an integer from 1 to 65535' ]]
 printf 'Invalid port: %s\n' "$output"
@@ -182,6 +187,7 @@ probe_denied() {
     [[ "$(curl -sS --max-time 4 -o /dev/null -w '%{http_code}' "$base/health")" == 401 ]]
 }
 retry 45 probe_denied
+[[ "$(curl -sS --max-time 4 -H 'Accept: application/json' "$base/health")" == '{"status":401,"message":"Request failed"}' ]]
 echo 'Packaged startup: PORT=9090 overrides -Dport=8090; unauthenticated health returns 401 with no verifier bypass'
 require_exit 1 timeout 30s docker run --name "$occupied" --network "container:$app" \
     "${env_args[@]}" -e PORT=9090 "$image"
@@ -204,6 +210,8 @@ echo 'Authenticated readiness: GET /health on PORT=8085 returns 200 {"status":"U
 [[ "$(curl -fsS -H "$operator_header" "$base/app/info" | jq -r .version)" == 1.0.0 ]]
 [[ "$(curl -sS -H "$operator_header" -o /dev/null -w '%{http_code}' "$base/user/4")" == 403 ]]
 [[ "$(curl -fsS -H "$admin_header" "$base/user/4" | jq -c 'keys')" == '["userId","username"]' ]]
+[[ "$(curl -sS -H "$admin_header" -H 'Accept: application/json' -w ' %{http_code}' "$base/does-not-exist")" == '{"status":404,"message":"Request failed"} 404' ]]
+echo 'Jetty error JSON: 401 and 404 retain the sanitized Snowman payload'
 curl -fsS -H "$admin_header" "$base/cache/clientFindCache/clear" >/dev/null
 curl -fsS -H "$admin_header" -X DELETE "$base/user/4/delete" >/dev/null
 [[ "$(db_query 'SELECT COUNT(*) FROM user WHERE id=4')" == 0 ]]
@@ -211,7 +219,7 @@ echo 'Spring/Jackson REST: app version, cache clear, and JDBC user delete'
 
 timeout 35s docker run --rm --network "$network" "${env_args[@]}" \
     -v "$PWD/target/test-classes:/checks:ro" --entrypoint java "$image" \
-    -cp /app/snowman.jar:/checks com.mycompany.entapp.snowman.ContainerDependencyProbe
+    "${probe_launcher[@]}"
 
 slow_response=$(mktemp)
 curl -fsS --max-time 12 -H 'Authorization: Bearer local.synthetic.slow-operator' \

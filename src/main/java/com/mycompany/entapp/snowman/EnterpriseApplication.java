@@ -5,26 +5,25 @@
  */
 package com.mycompany.entapp.snowman;
 
-import com.mycompany.entapp.snowman.config.SnowmanApplicationConfig;
 import com.mycompany.entapp.snowman.infrastructure.rest.SnowmanAccessFilter;
 import com.mycompany.entapp.snowman.infrastructure.rest.SnowmanErrorHandler;
 import jakarta.servlet.DispatcherType;
 import jakarta.servlet.Filter;
-import org.eclipse.jetty.ee10.servlet.FilterHolder;
-import org.eclipse.jetty.ee10.servlet.ServletContextHandler;
-import org.eclipse.jetty.ee10.servlet.ServletHolder;
-import org.eclipse.jetty.server.Server;
-import org.eclipse.jetty.server.ServerConnector;
-import org.eclipse.jetty.server.handler.GracefulHandler;
-import org.springframework.web.context.support.AnnotationConfigWebApplicationContext;
-import org.springframework.web.servlet.DispatcherServlet;
+import org.eclipse.jetty.ee10.webapp.AbstractConfiguration;
+import org.eclipse.jetty.ee10.webapp.WebAppContext;
+import org.springframework.boot.SpringApplication;
+import org.springframework.boot.autoconfigure.SpringBootApplication;
+import org.springframework.boot.web.embedded.jetty.JettyServletWebServerFactory;
+import org.springframework.boot.web.server.PortInUseException;
+import org.springframework.boot.web.server.WebServerFactoryCustomizer;
+import org.springframework.boot.web.servlet.FilterRegistrationBean;
+import org.springframework.boot.web.servlet.context.AnnotationConfigServletWebServerApplicationContext;
+import org.springframework.context.annotation.Bean;
 
-import java.util.EnumSet;
-
+@SpringBootApplication
 public class EnterpriseApplication {
 
-    private EnterpriseApplication() {
-    }
+    private static final String SHUTDOWN_COMPLETE = "Shutdown complete: Jetty stopped and Spring context closed";
 
     public static void main(String[] args) throws Exception {
         try {
@@ -34,7 +33,7 @@ public class EnterpriseApplication {
                 return;
             }
             if (args.length != 0) {
-                throw new RuntimeSettings.InvalidSetting("Usage: java -jar Snowman-jar-with-dependencies.jar [migrate [--local-demo]]");
+                throw new RuntimeSettings.InvalidSetting("Usage: java -jar Snowman.jar [migrate [--local-demo]]");
             }
             serve(RuntimeSettings.load(System.getenv(), System.getProperty("port")), new SnowmanAccessFilter());
         } catch (RuntimeSettings.InvalidSetting e) {
@@ -43,52 +42,50 @@ public class EnterpriseApplication {
         }
     }
 
-    static void serve(RuntimeSettings settings, Filter accessFilter) throws Exception {
-        Server server = new Server();
-        server.setOpenEarly(false);
-        server.setStopTimeout(8_000);
-        server.setErrorHandler(new SnowmanErrorHandler());
-
-        ServerConnector connector = new ServerConnector(server);
-        connector.setHost("0.0.0.0");
-        connector.setPort(settings.port());
-        server.addConnector(connector);
-
-        var spring = new AnnotationConfigWebApplicationContext();
-        spring.register(SnowmanApplicationConfig.class);
-        settings.configure(spring);
-
-        ServletContextHandler web = new ServletContextHandler();
-        web.setContextPath("/");
-        web.setErrorHandler(new SnowmanErrorHandler());
-        web.addFilter(new FilterHolder(accessFilter), "/*", EnumSet.of(DispatcherType.REQUEST));
-        ServletHolder dispatcher = new ServletHolder(new DispatcherServlet(spring));
-        dispatcher.setInitOrder(1);
-        web.addServlet(dispatcher, "/");
-
-        GracefulHandler graceful = new GracefulHandler();
-        graceful.setHandler(web);
-        server.setHandler(graceful);
+    static void serve(RuntimeSettings settings, Filter accessFilter) {
+        var application = new SpringApplication(EnterpriseApplication.class);
+        application.setApplicationContextFactory(webApplicationType -> new SnowmanWebContext());
+        application.addInitializers(context -> {
+            settings.configure(context);
+            var registration = new FilterRegistrationBean<>(accessFilter);
+            registration.addUrlPatterns("/*");
+            registration.setDispatcherTypes(DispatcherType.REQUEST);
+            context.getBeanFactory().registerSingleton("snowmanAccessFilterRegistration", registration);
+        });
         try {
-            server.start();
-        } catch (Exception | Error failure) {
-            stop(server, spring);
+            application.run();
+        } catch (RuntimeException failure) {
+            PortInUseException.ifPortBindingException(failure, cause -> {
+                System.err.println(cause);
+                if (failure.getSuppressed().length == 0) {
+                    System.out.println(SHUTDOWN_COMPLETE);
+                }
+            });
             throw failure;
         }
-        Runtime.getRuntime().addShutdownHook(new Thread(() -> stop(server, spring), "snowman-shutdown"));
-        server.join();
     }
 
-    private static void stop(Server server, AnnotationConfigWebApplicationContext spring) {
-        try {
-            try {
-                server.stop();
-            } finally {
-                spring.close();
+    @Bean
+    WebServerFactoryCustomizer<JettyServletWebServerFactory> snowmanJetty() {
+        return factory -> {
+            factory.addServerCustomizers(server -> server.setErrorHandler(new SnowmanErrorHandler()));
+            factory.addConfigurations(new AbstractConfiguration(new AbstractConfiguration.Builder()) {
+                @Override
+                public void configure(WebAppContext context) {
+                    context.setErrorHandler(new SnowmanErrorHandler());
+                }
+            });
+        };
+    }
+
+    private static class SnowmanWebContext extends AnnotationConfigServletWebServerApplicationContext {
+        @Override
+        protected void doClose() {
+            boolean active = isActive();
+            super.doClose();
+            if (active) {
+                System.out.println(SHUTDOWN_COMPLETE);
             }
-            System.out.println("Shutdown complete: Jetty stopped and Spring context closed");
-        } catch (Exception e) {
-            System.err.println("Snowman shutdown failed: " + e.getClass().getSimpleName());
         }
     }
 }

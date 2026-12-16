@@ -125,16 +125,16 @@ This JAR contains the runtime dependencies. After configuring the environment an
 the database migration, run it with:
 
 ```bash
-java -jar target/Snowman-jar-with-dependencies.jar
+java -jar target/Snowman.jar
 ```
 
-This whole process is achieved by the [Maven Shade Plugin](https://maven.apache.org/plugins/maven-shade-plugin/)
+The Spring Boot Maven plugin packages the application and its runtime dependencies in this executable JAR.
 
 ### <a name="embedded-jetty"></a>Embedded Jetty
 
 Rather than deploying the application in either a full blown JavaEE application server (JBoss/Wildfly, Websphere, Weblogic, Geronimo etc)
 or a Web/JSP Container (Tomcat, Jetty, UnderTow), we embed a HTTP listener into the application in the form of
-"Embedded Jetty". 
+"Embedded Jetty", configured and started by Spring Boot.
 
 All dependencies are bundled/packaged together in an Uber jar file so it works. This means it is therefore
 wasn't necessary required to be provided with specific JavaEE dependencies from the JavaEE platform.
@@ -148,7 +148,7 @@ Maven and API startup do not apply changesets. Run the release command once, wit
 migration database identity, before starting the API:
 
 ```bash
-java -jar target/Snowman-jar-with-dependencies.jar migrate
+java -jar target/Snowman.jar migrate
 ```
 
 This applies shared changesets only. For a disposable local database, add
@@ -170,7 +170,7 @@ To support horizontal scalability you run multiple instances of the same applica
 You can do this manually like:
 
 ```java
-java -Dport=<port> -jar target/Snowman-jar-with-dependencies.jar
+java -Dport=<port> -jar target/Snowman.jar
 ```
 
 where the port number is unused and `PORT` is unset. This only starts
@@ -185,7 +185,7 @@ machine. Alternatively, you can give more memory to the JVM by tuning the min an
 parameters like the following:
 
 ```java
-java -Xms256m -Xmx2048m -jar target/Snowman-jar-with-dependencies.jar
+java -Xms256m -Xmx2048m -jar target/Snowman.jar
 ```
 
 ### <a name="clustering"></a>Clustering
