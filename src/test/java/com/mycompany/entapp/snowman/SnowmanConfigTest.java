@@ -88,9 +88,10 @@ class SnowmanConfigTest {
     }
 
     @Test
-    void openApiDoesNotCacheDocumentsByRequestLocale() throws Exception {
+    void openApiCachesDocumentsForOnlyOneLocale() throws Exception {
         var properties = applicationProperties().bind("springdoc", SpringDocConfigProperties.class).get();
-        assertTrue(properties.getCache().isDisabled());
+        assertEquals(List.of("en"), properties.getAllowedLocales());
+        assertFalse(properties.getCache().isDisabled());
     }
 
     private static Binder applicationProperties() throws Exception {
