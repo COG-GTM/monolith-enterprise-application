@@ -57,7 +57,9 @@ public class EnterpriseApplication {
         } catch (RuntimeException failure) {
             PortInUseException.ifPortBindingException(failure, cause -> {
                 System.err.println(cause);
-                System.out.println(SHUTDOWN_COMPLETE);
+                if (failure.getSuppressed().length == 0) {
+                    System.out.println(SHUTDOWN_COMPLETE);
+                }
             });
             throw failure;
         }
