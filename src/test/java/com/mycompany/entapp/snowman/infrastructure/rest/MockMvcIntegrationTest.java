@@ -45,6 +45,9 @@ abstract class MockMvcIntegrationTest {
         @Bean
         RuntimeSettings snowmanSettings(@Value("${spring.datasource.url}") String url,
                                         @Value("${spring.datasource.username}") String username) {
+            if (!url.startsWith("jdbc:h2:mem:")) {
+                throw new IllegalStateException("Snowman integration tests require an in-memory H2 datasource");
+            }
             var settings = mock(RuntimeSettings.class);
             when(settings.dataSource()).thenReturn(new DriverManagerDataSource(url, username, ""));
             when(settings.brokerConnectionFactory()).thenReturn(new ActiveMQConnectionFactory("tcp://localhost:1"));
