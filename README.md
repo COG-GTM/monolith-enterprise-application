@@ -113,7 +113,7 @@ Run `mvn liquibase:update` first: Hibernate validates the schema at startup and 
 mvn test
 ```
 
-Some existing unit tests currently fail (4 failures and 9 errors out of 56 tests, e.g. in `ClientServiceImplUTest`).
+Some existing unit tests currently fail (e.g. in `ClientServiceImplUTest`).
 
 ### <a name="architecture"></a>Software Architecture
 
