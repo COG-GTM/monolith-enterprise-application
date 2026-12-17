@@ -10,19 +10,19 @@ import com.mycompany.entapp.snowman.domain.model.AppInfo;
 import com.mycompany.entapp.snowman.domain.service.ApplicationInfoService;
 import com.mycompany.entapp.snowman.infrastructure.rest.mappers.AppInfoResourceMapper;
 import com.mycompany.entapp.snowman.infrastructure.rest.resources.AppInfoResource;
-import org.junit.Test;
-import org.junit.runner.RunWith;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.MockedStatic;
-import org.mockito.junit.MockitoJUnitRunner;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.Mockito;
+import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 
-import static org.junit.Assert.*;
+import static org.junit.jupiter.api.Assertions.*;
 
-@RunWith(MockitoJUnitRunner.class)
+@ExtendWith(MockitoExtension.class)
 public class AppInfoRestEndpointUTest {
 
     @Mock
@@ -54,11 +54,11 @@ public class AppInfoRestEndpointUTest {
 
     }
 
-    @Test(expected = RuntimeException.class)
+    @Test
     public void testGetApplicationInformation_throwsException() throws BusinessException {
         Mockito.doThrow(BusinessException.class).when(applicationInfoService).getAppInfo();
 
-        classUnderTest.getApplicationInformation();
+        assertThrows(RuntimeException.class, classUnderTest::getApplicationInformation);
     }
 
 }
