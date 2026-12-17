@@ -176,8 +176,9 @@ credential-bearing checkout after the operation.
    `SNOWMAN_SCHEDULER_ENABLED=false` and the AB-660 audience and caller roles.
    Configure a TCP startup probe on that port (e.g. one-second timeout,
    five-second period and twelve failures maximum). Deploy the candidate
-   with no traffic and keep it off normal service traffic until startup and
-   health pass. On the dedicated staging service, assign a revision tag
+   with no traffic and keep it off normal service traffic until the TCP startup
+   probe and authenticated Actuator readiness check pass. On the dedicated
+   staging service, assign a revision tag
    (`--set-tags` replaces existing tags; preserve any other required tags):
 
    ```bash
@@ -194,11 +195,12 @@ credential-bearing checkout after the operation.
    both AB-660 tokens: use `$service_url` as the Cloud Run IAM token audience
    and `SNOWMAN_TOKEN_AUDIENCE` as the application token audience. Send
    `X-Serverless-Authorization: Bearer <IAM token>` and
-   `Authorization: Bearer <app token>` to `GET "$candidate_url/health"`.
+   `Authorization: Bearer <app token>` to
+   `GET "$candidate_url/actuator/health/readiness"`.
    Require HTTP 200 and `{"status":"UP"}`; record status and body only. Do
    not probe the untagged service URL, which can still route to the old revision.
 3. In a disposable staging revision, repeat with invalid SQL configuration and
-   verify the platform never marks it ready. Keep liveness independent of SQL
+   verify the readiness check never passes. Keep liveness independent of SQL
    availability. Roll back to the last approved digest and observe the outgoing
    revision's stop behavior in platform logs. Capture timings and failed requests;
    no production cutover is in scope.
