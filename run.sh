@@ -1,3 +1,3 @@
 #!/bin/bash
 
-exec java -jar target/Snowman.jar "$@"
+exec java -jar target/Snowman-jar-with-dependencies.jar "$@"

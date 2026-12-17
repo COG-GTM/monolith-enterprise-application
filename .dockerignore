@@ -1,4 +1,4 @@
 **
 !Dockerfile
 !target/
-!target/Snowman.jar
+!target/Snowman-jar-with-dependencies.jar
