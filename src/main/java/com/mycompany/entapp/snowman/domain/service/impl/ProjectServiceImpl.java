@@ -44,6 +44,6 @@ public class ProjectServiceImpl implements ProjectService {
             throw new RuntimeException("Can't remove an unknown project with id: " + projectId);
         }
 
-        projectRepository.removeProject(projectId);
+        projectRepository.removeProject(projectId, existingProject.getClient().getId());
     }
 }

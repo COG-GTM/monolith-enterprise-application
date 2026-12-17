@@ -19,9 +19,12 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.stereotype.Service;
+import org.springframework.web.client.RestClient;
+import org.springframework.web.client.RestClientException;
 import org.springframework.web.client.RestTemplate;
 
 import java.io.IOException;
+import java.io.InputStream;
 import java.net.URI;
 import java.util.HashSet;
 import java.util.Set;
@@ -32,6 +35,7 @@ public class ClientServiceImpl implements ClientService {
     private static final Logger LOG = LoggerFactory.getLogger(ClientServiceImpl.class);
 
     private static final int MAX_RETRIES = 3;
+    private static final int MAX_CLIENT_SYSTEM_RESPONSE_BYTES = 1024 * 1024;
     @Value("${client.system.url}")
     private String clientSystemUrl;
 
@@ -45,31 +49,37 @@ public class ClientServiceImpl implements ClientService {
     public Client getClient(int clientId) {
         Client client = clientRepository.getClient(clientId);
 
-        LOG.info("Retrieved client: {}", client);
+        LOG.info("Retrieved client with id {}", clientId);
 
         if (client.getProjects().isEmpty()) {
-            // call Client System REST endpoint to get its project data.
-
-            ResponseEntity<String> response = makeRequest(clientId);
-
-            // retry
-            int retryCount = 0;
-            while(response.getStatusCode() != HttpStatus.OK) {
-                if (retryCount > MAX_RETRIES) {
-                    break;
-                }
-
-                response = makeRequest(clientId);
-                retryCount++;
+            try {
+                loadProjects(client);
+            } catch (RestClientException ex) {
+                LOG.warn("Client System unavailable for client id {}", clientId);
             }
-
-            processResponse(response.getBody(), client);
         }
 
         return client;
     }
 
-    private void processResponse(String body, Client client) {
+    private void loadProjects(Client client) {
+        RestClient clientSystem = RestClient.create(restTemplate);
+        ResponseEntity<byte[]> response = makeRequest(clientSystem, client.getId());
+
+        int retryCount = 0;
+        while (response.getStatusCode() != HttpStatus.OK) {
+            if (retryCount > MAX_RETRIES) {
+                break;
+            }
+
+            response = makeRequest(clientSystem, client.getId());
+            retryCount++;
+        }
+
+        processResponse(response.getBody(), client);
+    }
+
+    private void processResponse(byte[] body, Client client) {
         ObjectMapper objectMapper = new ObjectMapper();
         try {
             JsonNode root = objectMapper.readTree(body);
@@ -81,9 +91,25 @@ public class ClientServiceImpl implements ClientService {
         }
     }
 
-    private ResponseEntity<String> makeRequest(int clientId) {
+    private ResponseEntity<byte[]> makeRequest(RestClient clientSystem, int clientId) {
         var uri = URI.create(URI.create(clientSystemUrl + "/client/" + clientId + "/projects").toASCIIString());
-        return restTemplate.getForEntity(uri, String.class);
+        return clientSystem.get().uri(uri).exchange((request, response) -> {
+            var status = response.getStatusCode();
+            try (var body = response.getBody()) {
+                if (status.isError()) {
+                    throw new RestClientException("Client System HTTP status " + status.value());
+                }
+                return ResponseEntity.status(status).body(readProjectsResponse(body));
+            }
+        });
+    }
+
+    static byte[] readProjectsResponse(InputStream body) throws IOException {
+        byte[] bytes = body.readNBytes(MAX_CLIENT_SYSTEM_RESPONSE_BYTES + 1);
+        if (bytes.length > MAX_CLIENT_SYSTEM_RESPONSE_BYTES) {
+            throw new RestClientException("Client System response exceeds the size limit");
+        }
+        return bytes;
     }
 
     @Override
@@ -103,7 +129,7 @@ public class ClientServiceImpl implements ClientService {
 
         LOG.info("Updating client {}", client);
 
-        if (getClient(client.getId()) == null) {
+        if (clientRepository.getClient(client.getId()) == null) {
             throw new SnowmanException("Client doesn't exists");
         }
 
@@ -115,7 +141,7 @@ public class ClientServiceImpl implements ClientService {
 
         LOG.info("Deleting client with id {}", clientId);
 
-        if (getClient(clientId) == null) {
+        if (clientRepository.getClient(clientId) == null) {
             LOG.error("Trying to delete a client with id {} that doesn't exist", clientId);
             throw new SnowmanException("Client doesn't exists");
         }

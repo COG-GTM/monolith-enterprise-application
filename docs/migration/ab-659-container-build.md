@@ -30,14 +30,18 @@ ActiveMQ Classic broker. It injects a generated synthetic database password, val
 the missing-config and invalid-port exits, confirms the API does not initialize a blank
 schema, checks fresh and legacy migration history, and exercises supported REST
 endpoints, a transactional Hibernate read and ActiveMQ notification, payroll and
-invoice contracts. It tests `PORT=8085`, default port 8090, a SQL outage, and
+invoice contracts. With the Hibernate 6 upgrade it also checks authenticated
+employee, project and client reads, a client update and cache refresh, and
+delete operations with MySQL checks for assignment cleanup. It tests
+`PORT=8085`, default port 8090, a SQL outage, and
 SIGTERM under Docker. It checks that the shipped launcher denies unauthenticated
 health, then mounts a verifier from Maven's test classes to check authorized
 HTTP behavior without Google credentials. The verifier is not in the image.
-The smoke does not reimplement the previously broken user writes, Hibernate HTTP routes or
-Client System payload handling; see [baseline results](ab-658-baseline-inventory.md#observed-locally).
-Two existing ClientService tests for missing-client handling remain skipped and
-carry their baseline reasons; the service dereferences the missing client.
+The smoke does not exercise user creation, employee or project creation or
+update, or a live Client System; see [baseline results](ab-658-baseline-inventory.md#observed-locally).
+The ClientService test for creating a missing client remains skipped because
+the create path dereferences the missing client. Deleting a missing client is
+covered by an enabled test that expects `SnowmanException`.
 The supported [AB-658 route inventory](ab-658-baseline-inventory.md#jetty-and-database-access)
 lists unsuffixed routes. Spring 6 intentionally no longer exposes implicit
 `.json` suffix aliases such as `/app/info.json` and `/health.json`; use

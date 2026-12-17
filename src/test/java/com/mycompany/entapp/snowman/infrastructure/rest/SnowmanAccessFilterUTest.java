@@ -21,6 +21,7 @@ import jakarta.servlet.http.HttpServlet;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import java.io.IOException;
+import java.io.InputStream;
 import java.math.BigInteger;
 import java.net.HttpURLConnection;
 import java.net.URL;
@@ -157,6 +158,7 @@ public class SnowmanAccessFilterUTest {
             assertResponse(port, "/user/1", "operator.test.token", 403);
             assertResponse(port, "/cache/example/clear", "operator.test.token", 403);
             assertResponse(port, "/project/1/delete", "operator.test.token", 403);
+            assertResponse(port, "DELETE", "/project/1/delete", "operator.test.token", 403, null, null);
             assertResponse(port, "/user/1", "admin.test.token", 200);
             assertResponse(port, "/user/error", "admin.test.token", 500);
             assertResponse(port, "/not-a-route/" + CANARY, "admin.test.token", 400);
@@ -182,7 +184,13 @@ public class SnowmanAccessFilterUTest {
 
     private static void assertResponse(int port, String path, String token, int status, String accept,
                                        String expectedBody) throws Exception {
+        assertResponse(port, "GET", path, token, status, accept, expectedBody);
+    }
+
+    private static void assertResponse(int port, String method, String path, String token, int status,
+                                       String accept, String expectedBody) throws Exception {
         HttpURLConnection request = (HttpURLConnection) new URL("http://127.0.0.1:" + port + path).openConnection();
+        request.setRequestMethod(method);
         request.setConnectTimeout(5000);
         request.setReadTimeout(5000);
         if (accept != null) {
@@ -194,7 +202,8 @@ public class SnowmanAccessFilterUTest {
         try {
             assertEquals(status, request.getResponseCode());
             assertTrue(request.getHeaderField("Cache-Control").contains("no-store"));
-            try (Scanner stream = new Scanner(status >= 400 ? request.getErrorStream() : request.getInputStream(), "UTF-8")) {
+            var bodyStream = status >= 400 ? request.getErrorStream() : request.getInputStream();
+            try (Scanner stream = new Scanner(bodyStream == null ? InputStream.nullInputStream() : bodyStream, "UTF-8")) {
                 String body = stream.useDelimiter("\\A").hasNext() ? stream.next() : "";
                 assertFalse(body.contains(CANARY));
                 if (expectedBody != null) {

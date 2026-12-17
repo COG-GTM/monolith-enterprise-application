@@ -209,6 +209,47 @@ curl -fsS -H "$admin_header" -X DELETE "$base/user/4/delete" >/dev/null
 [[ "$(db_query 'SELECT COUNT(*) FROM user WHERE id=4')" == 0 ]]
 echo 'Spring/Jackson REST: app version, cache clear, and JDBC user delete'
 
+[[ "$(curl -fsS -H "$admin_header" "$base/employee/1" | jq -r .role)" == 'Software Developer' ]]
+[[ "$(curl -fsS -H "$admin_header" "$base/project/1" | jq -r .title)" == 'project 1' ]]
+[[ "$(curl -fsS -H "$admin_header" "$base/client/1" | jq -r '.projects[].title')" == 'project 1' ]]
+curl -fsS -H "$admin_header" -X DELETE "$base/employee/4/delete" >/dev/null
+[[ "$(db_query 'SELECT COUNT(*) FROM employee WHERE id=4')" == 0 ]]
+[[ "$(db_query 'SELECT COUNT(*) FROM employee_project WHERE employee_id=4')" == 0 ]]
+echo 'Hibernate REST: employee, project, and client reads; transactional employee delete'
+
+curl -fsS -H "$admin_header" -H 'Content-Type: application/json' \
+    -d '{"clientId":1,"clientName":"updated client","projects":[]}' "$base/client/update" >/dev/null
+[[ "$(curl -fsS -H "$admin_header" "$base/client/1" | jq -r .clientName)" == 'updated client' ]]
+app_logs=$(docker logs "$app" 2>&1)
+[[ "$app_logs" == *'Retrieved client with id 1'* ]]
+[[ "$app_logs" != *'Retrieved client:'* ]]
+echo 'Hibernate REST: client update succeeds and refreshes the cached read'
+
+[[ "$(curl -sS -H "$admin_header" -o /dev/null -w '%{http_code}' "$base/project/3/delete")" == 405 ]]
+[[ "$(curl -sSI -H "$admin_header" -o /dev/null -w '%{http_code}' "$base/project/3/delete")" == 405 ]]
+[[ "$(db_query 'SELECT COUNT(*) FROM project WHERE id=3')" == 1 ]]
+echo 'Hibernate REST: project deletion rejects GET and HEAD without changing MySQL'
+
+db_query "INSERT INTO project (project_title, date_started, client_id) VALUES ('second project', '2017-03-15', 3)"
+[[ "$(curl -fsS -H "$admin_header" "$base/client/3" | jq -r '[.projects[].title] | sort | join(",")')" == 'financial project,second project' ]]
+curl -fsS -X DELETE -H "$admin_header" "$base/project/3/delete" >/dev/null
+[[ "$(db_query 'SELECT COUNT(*) FROM project WHERE id=3')" == 0 ]]
+[[ "$(db_query 'SELECT COUNT(*) FROM employee_project WHERE project_id=3')" == 0 ]]
+[[ "$(curl -fsS -H "$admin_header" "$base/client/3" | jq -r '.projects[].title')" == 'second project' ]]
+echo 'Hibernate REST: client reads no longer list deleted projects'
+curl -fsS -X DELETE -H "$admin_header" "$base/client/5" >/dev/null
+[[ "$(db_query 'SELECT COUNT(*) FROM project WHERE id=5')" == 0 ]]
+[[ "$(db_query 'SELECT COUNT(*) FROM employee_project WHERE project_id=5')" == 0 ]]
+echo 'Hibernate REST: employee, project, and client deletes remove linked assignments'
+
+curl -fsS -X DELETE -H "$admin_header" "$base/project/2/delete" >/dev/null
+[[ "$(curl -fsS -H "$admin_header" "$base/client/2" | jq -c .projects)" == '[]' ]]
+curl -fsS -H "$admin_header" -H 'Content-Type: application/json' \
+    -d '{"clientId":2,"clientName":"client with no projects","projects":[]}' "$base/client/update" >/dev/null
+curl -fsS -X DELETE -H "$admin_header" "$base/client/2" >/dev/null
+[[ "$(db_query 'SELECT COUNT(*) FROM client WHERE id=2')" == 0 ]]
+echo 'Hibernate REST: clients with no projects can be read and written without Client System'
+
 timeout 35s docker run --rm --network "$network" "${env_args[@]}" \
     -v "$PWD/target/test-classes:/checks:ro" --entrypoint java "$image" \
     -cp /app/snowman.jar:/checks com.mycompany.entapp.snowman.ContainerDependencyProbe
