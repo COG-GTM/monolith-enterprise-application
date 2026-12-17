@@ -18,6 +18,8 @@ import org.mockito.Mock;
 import org.mockito.Mockito;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.context.annotation.AnnotationConfigApplicationContext;
+import org.springframework.context.annotation.AnnotationConfigUtils;
+import org.springframework.context.support.GenericXmlApplicationContext;
 import org.springframework.context.support.PropertySourcesPlaceholderConfigurer;
 import org.springframework.core.env.MapPropertySource;
 import org.springframework.web.client.RestTemplate;
@@ -28,6 +30,9 @@ import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.util.Collections;
 import java.util.Map;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -104,6 +109,48 @@ public class ClientServiceImplUTest {
 
         assertThrows(RestClientException.class, () -> ClientServiceImpl.readProjectsResponse(response));
         assertEquals(1, response.available());
+    }
+
+    @Test
+    public void returnsLocalClientBeforeOversizedUpstreamResponseFinishes() throws Exception {
+        var bodySent = new CountDownLatch(1);
+        var releaseUpstream = new CountDownLatch(1);
+        var server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/", exchange -> {
+            try (exchange) {
+                exchange.sendResponseHeaders(200, 0);
+                exchange.getResponseBody().write(new byte[1024 * 1024 + 1]);
+                exchange.getResponseBody().flush();
+                bodySent.countDown();
+                releaseUpstream.await();
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        });
+        server.start();
+        var executor = Executors.newSingleThreadExecutor();
+        try (var context = new GenericXmlApplicationContext()) {
+            Client client = getClient();
+            client.setProjects(Collections.emptySet());
+            Mockito.when(clientRepository.getClient(client.getId())).thenReturn(client);
+            context.load("classpath:META-INF/application-context-rest.xml");
+            AnnotationConfigUtils.registerAnnotationConfigProcessors(context);
+            context.getEnvironment().getPropertySources().addFirst(new MapPropertySource("fixture",
+                    Map.of("client.system.url", "http://127.0.0.1:" + server.getAddress().getPort(),
+                            "client.system.connectTimeout", 1000, "client.system.readTimeout", 15000)));
+            context.registerBean(PropertySourcesPlaceholderConfigurer.class);
+            context.registerBean(ClientRepository.class, () -> clientRepository);
+            context.registerBean(ClientServiceImpl.class);
+            context.refresh();
+
+            var response = executor.submit(() -> context.getBean(ClientServiceImpl.class).getClient(client.getId()));
+            assertTrue(bodySent.await(5, TimeUnit.SECONDS));
+            assertSame(client, response.get(5, TimeUnit.SECONDS));
+        } finally {
+            releaseUpstream.countDown();
+            server.stop(0);
+            executor.shutdownNow();
+        }
     }
 
     @Test

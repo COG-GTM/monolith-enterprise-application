@@ -95,10 +95,12 @@ public class ClientServiceImpl implements ClientService {
         var uri = URI.create(URI.create(clientSystemUrl + "/client/" + clientId + "/projects").toASCIIString());
         return clientSystem.get().uri(uri).exchange((request, response) -> {
             var status = response.getStatusCode();
-            if (status.isError()) {
-                throw new RestClientException("Client System HTTP status " + status.value());
+            try (var body = response.getBody()) {
+                if (status.isError()) {
+                    throw new RestClientException("Client System HTTP status " + status.value());
+                }
+                return ResponseEntity.status(status).body(readProjectsResponse(body));
             }
-            return ResponseEntity.status(status).body(readProjectsResponse(response.getBody()));
         });
     }
 
