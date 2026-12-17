@@ -15,8 +15,8 @@ docker buildx build --builder snowman-builder --provenance=false --output=type=d
 bash scripts/container-smoke.sh snowman:local
 ```
 
-Maven creates the runnable `target/Snowman-jar-with-dependencies.jar` without a database
-or broker. Do not build the image from the thin `target/Snowman.jar`. The Docker build
+Maven creates the executable Spring Boot JAR at `target/Snowman.jar` without a database
+or broker. Build the image from that JAR, not from the thin `target/Snowman.jar.original`. The Docker build
 copies only the packaged JAR into a digest-pinned Temurin Java 21 image; it does not run
 a build or migration. The Docker user is numeric UID/GID 10001. The BuildKit
 exporter uses the same containerized builder driver as CI and rewrites image timestamps using the same instant as Maven's
@@ -52,8 +52,9 @@ after confirming the mirror has that digest.
 
 ### Historical local verification before the AB-660 integration merge (JDK 21.0.13.1)
 
-See the [AB-657 verification record](ab-657-epic-verification.md) for current
-results from the combined integration branch.
+See the [AB-657 verification record](ab-657-epic-verification.md) for Spring Boot
+verification commands and separately labeled pre-AB-710 baseline results. The
+digests below predate Spring Boot packaging.
 
 - `mvn -B -ntp clean verify`: **60 tests, 0 failures, 0 errors, 2 skipped**.
   A second clean package produced the same executable JAR SHA-256.
@@ -90,8 +91,9 @@ Use a platform TCP startup probe and authenticated `GET /health` for readiness.
 The endpoint checks SQL and returns
 `200 {"status":"UP"}` or `503 {"status":"DOWN"}`, without connection or error
 details. This is **not** a general downstream check or a recommendation to
-restart the API on SQL outages. Jetty drains for up to 8 seconds on SIGTERM
-and closes its Spring context. Allow 10 seconds for termination.
+restart the API on SQL outages. On SIGTERM, Jetty stops accepting new connections
+and drains in-flight requests for up to 7 seconds. It then stops its workers
+before Spring closes the application context. Allow 10 seconds for termination.
 
 ## Explicit release step
 

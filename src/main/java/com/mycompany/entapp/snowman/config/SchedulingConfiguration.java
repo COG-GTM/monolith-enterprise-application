@@ -40,6 +40,7 @@ public class SchedulingConfiguration {
         var scheduler = new SchedulerFactoryBean();
         scheduler.setSchedulerName("org.springframework.scheduling.quartz.SchedulerFactoryBean#0");
         scheduler.setAutoStartup(enabled);
+        scheduler.setPhase(0);
         scheduler.setJobDetails(reportingSnapshotJob);
         scheduler.setTriggers(simpleTrigger);
         return scheduler;
