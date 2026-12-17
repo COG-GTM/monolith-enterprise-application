@@ -241,6 +241,14 @@ curl -fsS -X DELETE -H "$admin_header" "$base/client/5" >/dev/null
 [[ "$(db_query 'SELECT COUNT(*) FROM employee_project WHERE project_id=5')" == 0 ]]
 echo 'Hibernate REST: employee, project, and client deletes remove linked assignments'
 
+curl -fsS -X DELETE -H "$admin_header" "$base/project/2/delete" >/dev/null
+[[ "$(curl -fsS -H "$admin_header" "$base/client/2" | jq -c .projects)" == '[]' ]]
+curl -fsS -H "$admin_header" -H 'Content-Type: application/json' \
+    -d '{"clientId":2,"clientName":"client with no projects","projects":[]}' "$base/client/update" >/dev/null
+curl -fsS -X DELETE -H "$admin_header" "$base/client/2" >/dev/null
+[[ "$(db_query 'SELECT COUNT(*) FROM client WHERE id=2')" == 0 ]]
+echo 'Hibernate REST: clients with no projects can be read and written without Client System'
+
 timeout 35s docker run --rm --network "$network" "${env_args[@]}" \
     -v "$PWD/target/test-classes:/checks:ro" --entrypoint java "$image" \
     -cp /app/snowman.jar:/checks com.mycompany.entapp.snowman.ContainerDependencyProbe

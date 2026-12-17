@@ -19,6 +19,7 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.stereotype.Service;
+import org.springframework.web.client.RestClientException;
 import org.springframework.web.client.RestTemplate;
 
 import java.io.IOException;
@@ -48,25 +49,30 @@ public class ClientServiceImpl implements ClientService {
         LOG.info("Retrieved client with id {}", clientId);
 
         if (client.getProjects().isEmpty()) {
-            // call Client System REST endpoint to get its project data.
-
-            ResponseEntity<String> response = makeRequest(clientId);
-
-            // retry
-            int retryCount = 0;
-            while(response.getStatusCode() != HttpStatus.OK) {
-                if (retryCount > MAX_RETRIES) {
-                    break;
-                }
-
-                response = makeRequest(clientId);
-                retryCount++;
+            try {
+                loadProjects(client);
+            } catch (RestClientException ex) {
+                LOG.warn("Client System unavailable for client id {}", clientId);
             }
-
-            processResponse(response.getBody(), client);
         }
 
         return client;
+    }
+
+    private void loadProjects(Client client) {
+        ResponseEntity<String> response = makeRequest(client.getId());
+
+        int retryCount = 0;
+        while (response.getStatusCode() != HttpStatus.OK) {
+            if (retryCount > MAX_RETRIES) {
+                break;
+            }
+
+            response = makeRequest(client.getId());
+            retryCount++;
+        }
+
+        processResponse(response.getBody(), client);
     }
 
     private void processResponse(String body, Client client) {
@@ -103,7 +109,7 @@ public class ClientServiceImpl implements ClientService {
 
         LOG.info("Updating client {}", client);
 
-        if (getClient(client.getId()) == null) {
+        if (clientRepository.getClient(client.getId()) == null) {
             throw new SnowmanException("Client doesn't exists");
         }
 
@@ -115,7 +121,7 @@ public class ClientServiceImpl implements ClientService {
 
         LOG.info("Deleting client with id {}", clientId);
 
-        if (getClient(clientId) == null) {
+        if (clientRepository.getClient(clientId) == null) {
             LOG.error("Trying to delete a client with id {} that doesn't exist", clientId);
             throw new SnowmanException("Client doesn't exists");
         }

@@ -114,6 +114,7 @@ public class ClientServiceImplUTest {
     @Test
     public void testUpdateClient() throws Exception {
         Client client = getClient();
+        client.setProjects(Collections.emptySet());
 
         Mockito.when(clientRepository.getClient(client.getId())).thenReturn(client);
         Mockito.doNothing().when(clientRepository).updateClient(client);
@@ -127,7 +128,9 @@ public class ClientServiceImplUTest {
     public void testDeleteClient() throws Exception {
         int clientId = 1;
 
-        Mockito.when(clientRepository.getClient(clientId)).thenReturn(getClient());
+        Client client = getClient();
+        client.setProjects(Collections.emptySet());
+        Mockito.when(clientRepository.getClient(clientId)).thenReturn(client);
         Mockito.doNothing().when(clientRepository).deleteClient(clientId);
 
         classUnderTest.deleteClient(clientId);
