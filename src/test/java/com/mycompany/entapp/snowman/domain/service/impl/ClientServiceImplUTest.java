@@ -202,7 +202,6 @@ public class ClientServiceImplUTest {
     }
 
     @Test
-    @Disabled("AB-658 baseline: ClientService dereferences a missing client before checking for deletion")
     public void testDeleteClientThrowException_whenNothingToDelete() throws SnowmanException {
         int clientId = 1;
 

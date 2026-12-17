@@ -39,8 +39,9 @@ health, then mounts a verifier from Maven's test classes to check authorized
 HTTP behavior without Google credentials. The verifier is not in the image.
 The smoke does not exercise user creation, employee or project creation or
 update, or a live Client System; see [baseline results](ab-658-baseline-inventory.md#observed-locally).
-Two existing ClientService tests for missing-client handling remain skipped and
-carry their baseline reasons; the service dereferences the missing client.
+The ClientService test for creating a missing client remains skipped because
+the create path dereferences the missing client. Deleting a missing client is
+covered by an enabled test that expects `SnowmanException`.
 The supported [AB-658 route inventory](ab-658-baseline-inventory.md#jetty-and-database-access)
 lists unsuffixed routes. Spring 6 intentionally no longer exposes implicit
 `.json` suffix aliases such as `/app/info.json` and `/health.json`; use
