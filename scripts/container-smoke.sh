@@ -220,8 +220,9 @@ echo 'Hibernate REST: employee, project, and client reads; transactional employe
 curl -fsS -H "$admin_header" -H 'Content-Type: application/json' \
     -d '{"clientId":1,"clientName":"updated client","projects":[]}' "$base/client/update" >/dev/null
 [[ "$(curl -fsS -H "$admin_header" "$base/client/1" | jq -r .clientName)" == 'updated client' ]]
-docker logs "$app" 2>&1 | grep -Fq 'Retrieved client with id 1'
-[[ "$(docker logs "$app" 2>&1)" != *'Retrieved client:'* ]]
+app_logs=$(docker logs "$app" 2>&1)
+[[ "$app_logs" == *'Retrieved client with id 1'* ]]
+[[ "$app_logs" != *'Retrieved client:'* ]]
 echo 'Hibernate REST: client update succeeds and refreshes the cached read'
 
 [[ "$(curl -sS -H "$admin_header" -o /dev/null -w '%{http_code}' "$base/project/3/delete")" == 405 ]]
