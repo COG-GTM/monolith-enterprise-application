@@ -341,6 +341,12 @@ wait "$stalled_pid" || true
 run_app 8090 fixture -e SNOWMAN_SCHEDULER_ENABLED=true
 retry 45 probe_up
 echo 'Default startup port: 8090'
+docker logs "$app" 2>&1 | awk '
+    /Scheduler org.springframework.scheduling.quartz.SchedulerFactoryBean#0 started\./ { scheduler = NR }
+    /Started ServerConnector@/ && !listener { listener = NR }
+    END { exit !(scheduler && listener && scheduler < listener) }
+'
+echo 'Quartz enabled: scheduler started before Jetty opened its listener'
 retry 18 reporting_cadence
 echo 'Quartz enabled: observed two reporting job intervals of 4–6 seconds'
 docker stop "$db" >/dev/null
