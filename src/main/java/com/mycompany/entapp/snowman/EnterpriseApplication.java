@@ -12,6 +12,7 @@ import jakarta.servlet.DispatcherType;
 import jakarta.servlet.Filter;
 import org.eclipse.jetty.ee10.webapp.AbstractConfiguration;
 import org.eclipse.jetty.ee10.webapp.WebAppContext;
+import org.eclipse.jetty.server.NetworkConnector;
 import org.eclipse.jetty.server.Server;
 import org.eclipse.jetty.server.handler.GracefulHandler;
 import org.eclipse.jetty.util.thread.QueuedThreadPool;
@@ -97,6 +98,11 @@ public class EnterpriseApplication {
                         @Override
                         public void shutDownGracefully(GracefulShutdownCallback callback) {
                             var drain = graceful.shutdown();
+                            for (var connector : server.getConnectors()) {
+                                if (connector instanceof NetworkConnector listener) {
+                                    listener.close();
+                                }
+                            }
                             System.out.println("Shutdown drain started");
                             drain.copy().orTimeout(7, TimeUnit.SECONDS).whenComplete((ignored, failure) -> {
                                 if (failure == null) {

@@ -315,10 +315,17 @@ printf 'HEAD /app/info HTTP/1.1\r\nHost: %s\r\n%s\r\nConnection: close\r\n\r\n' 
 IFS= read -r -t 5 -u "$keep_alive" status_line
 exec {keep_alive}>&-
 [[ "$status_line" == 'HTTP/1.1 503 '* ]]
+fresh_connection=$(docker exec "$app" env LC_ALL=C bash -c 'exec 3<>/dev/tcp/127.0.0.1/8085' 2>&1) && {
+    echo 'Jetty accepted a new TCP connection during shutdown' >&2
+    exit 1
+}
+[[ "$fresh_connection" == *'Connection refused'* ]]
+kill -0 "$slow_pid"
 wait "$stop_pid"
 wait "$slow_pid"
 [[ "$( < "$slow_response")" == '{"status":"UP"} 200' ]]
 echo 'SIGTERM drain: rejected a new request on an existing keep-alive connection with HTTP 503'
+echo 'SIGTERM drain: refused a new TCP connection'
 echo 'SIGTERM drain: in-flight authenticated request completed with HTTP 200'
 
 run_app 8085 fixture -e PORT=8085
