@@ -11,21 +11,29 @@ import com.mycompany.entapp.snowman.domain.service.ApplicationInfoService;
 import com.mycompany.entapp.snowman.infrastructure.rest.mappers.AppInfoResourceMapper;
 import com.mycompany.entapp.snowman.infrastructure.rest.resources.AppInfoResource;
 import org.junit.Test;
+import org.mockito.junit.MockitoJUnitRunner;
+import org.mockito.MockedStatic;
+import org.junit.After;
 import org.junit.runner.RunWith;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.Mockito;
-import org.powermock.api.mockito.PowerMockito;
-import org.powermock.core.classloader.annotations.PrepareForTest;
-import org.powermock.modules.junit4.PowerMockRunner;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 
 import static org.junit.Assert.*;
 
-@RunWith(PowerMockRunner.class)
-@PrepareForTest({AppInfoResourceMapper.class})
+@RunWith(MockitoJUnitRunner.Silent.class)
 public class AppInfoRestEndpointUTest {
+
+    private MockedStatic<AppInfoResourceMapper> appInfoResourceMapperStatic;
+
+    @After
+    public void closeStaticMocks() {
+        if (appInfoResourceMapperStatic != null) {
+            appInfoResourceMapperStatic.close();
+        }
+    }
 
     @Mock
     private ApplicationInfoService applicationInfoService;
@@ -35,7 +43,7 @@ public class AppInfoRestEndpointUTest {
 
     @Test
     public void testGetApplicationInformation() throws BusinessException {
-        PowerMockito.mockStatic(AppInfoResourceMapper.class);
+        appInfoResourceMapperStatic = Mockito.mockStatic(AppInfoResourceMapper.class);
 
         AppInfoResource appInfoResource = new AppInfoResource();
         appInfoResource.setId(1);
@@ -46,7 +54,7 @@ public class AppInfoRestEndpointUTest {
         appInfo.setVersion("1.0.0");
 
         Mockito.when(applicationInfoService.getAppInfo()).thenReturn(appInfo);
-        PowerMockito.when(AppInfoResourceMapper.mapAppInfoToResource(appInfo)).thenReturn(appInfoResource);
+        appInfoResourceMapperStatic.when(() -> AppInfoResourceMapper.mapAppInfoToResource(appInfo)).thenReturn(appInfoResource);
 
         ResponseEntity<AppInfoResource> responseEntity = classUnderTest.getApplicationInformation();
 

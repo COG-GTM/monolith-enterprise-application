@@ -20,12 +20,12 @@ public class ClientDaoImpl extends AbstractHibernateDao implements ClientDao {
 
     @Override
     public void saveClient(Client client) {
-        getCurrentSession().save(client);
+        getCurrentSession().merge(client);
     }
 
     @Override
     public void removeClient(int clientId) {
         Client clientToDelete = getClient(clientId);
-        getCurrentSession().delete(clientToDelete);
+        getCurrentSession().remove(clientToDelete);
     }
 }

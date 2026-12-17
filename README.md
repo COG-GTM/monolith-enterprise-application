@@ -43,7 +43,7 @@ backend web service.
 
 ### <a name="prerequisites"></a>Pre - Requisites
 
-- Java JDK 7
+- Java JDK 17+
 - Maven
 - MySQL
  
@@ -55,7 +55,7 @@ backend web service.
 
 #### Prerequisites
 
-- JDK 8 (the code targets Java 7; these steps were verified with JDK 8)
+- JDK 17+ (the code targets Java 17 / Jakarta EE: Spring 7, Jetty 12 (EE 11), Hibernate ORM 7)
 - Maven 3
 - MySQL 8 on `localhost:3306` with database `snowman`, started with `lower_case_table_names=1`
   (the Liquibase schema creates lower-case tables such as `employee`)
@@ -114,7 +114,7 @@ Known issue: with `hibernate.hbm2ddl.auto=validate`, startup currently fails wit
 mvn test
 ```
 
-Some existing unit tests currently fail (4 failures and 12 errors out of 56 tests, e.g. in `EmployeeRestEndpointUTest`).
+Some existing unit tests currently fail (4 failures and 10 errors out of 56 tests, e.g. in `ClientServiceImplUTest`).
 
 ### <a name="architecture"></a>Software Architecture
 

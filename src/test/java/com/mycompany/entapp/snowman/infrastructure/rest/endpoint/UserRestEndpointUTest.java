@@ -10,22 +10,30 @@ import com.mycompany.entapp.snowman.domain.service.impl.UserServiceImpl;
 import com.mycompany.entapp.snowman.infrastructure.rest.mappers.UserResourceMapper;
 import com.mycompany.entapp.snowman.infrastructure.rest.resources.UserResource;
 import org.junit.Test;
+import org.mockito.junit.MockitoJUnitRunner;
+import org.mockito.MockedStatic;
+import org.junit.After;
 import org.junit.runner.RunWith;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.Mockito;
-import org.powermock.api.mockito.PowerMockito;
-import org.powermock.core.classloader.annotations.PrepareForTest;
-import org.powermock.modules.junit4.PowerMockRunner;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertTrue;
 
-@RunWith(PowerMockRunner.class)
-@PrepareForTest(UserResourceMapper.class)
+@RunWith(MockitoJUnitRunner.Silent.class)
 public class UserRestEndpointUTest {
+
+    private MockedStatic<UserResourceMapper> userResourceMapperStatic;
+
+    @After
+    public void closeStaticMocks() {
+        if (userResourceMapperStatic != null) {
+            userResourceMapperStatic.close();
+        }
+    }
 
     @Mock
     private UserServiceImpl userService;
@@ -48,9 +56,9 @@ public class UserRestEndpointUTest {
 
         Mockito.when(userService.findUser("1")).thenReturn(user);
 
-        PowerMockito.mockStatic(UserResourceMapper.class);
+        userResourceMapperStatic = Mockito.mockStatic(UserResourceMapper.class);
 
-        PowerMockito.when(UserResourceMapper.mapUserToUserResource(user)).thenReturn(userResource);
+        userResourceMapperStatic.when(() -> UserResourceMapper.mapUserToUserResource(user)).thenReturn(userResource);
 
         ResponseEntity<UserResource> responseEntity = classInTest.getUser("1");
 
@@ -71,9 +79,9 @@ public class UserRestEndpointUTest {
         user.setLastname("Lastname");
         user.setEmail("Email");
 
-        PowerMockito.mockStatic(UserResourceMapper.class);
+        userResourceMapperStatic = Mockito.mockStatic(UserResourceMapper.class);
 
-        PowerMockito.when(UserResourceMapper.mapUserResourceToUser(userResource)).thenReturn(user);
+        userResourceMapperStatic.when(() -> UserResourceMapper.mapUserResourceToUser(userResource)).thenReturn(user);
         Mockito.doNothing().when(userService).createUser(user);
 
         classInTest.createNewUser(userResource);
@@ -93,9 +101,9 @@ public class UserRestEndpointUTest {
         user.setLastname("Lastname");
         user.setEmail("Email");
 
-        PowerMockito.mockStatic(UserResourceMapper.class);
+        userResourceMapperStatic = Mockito.mockStatic(UserResourceMapper.class);
 
-        PowerMockito.when(UserResourceMapper.mapUserResourceToUser(userResource)).thenReturn(user);
+        userResourceMapperStatic.when(() -> UserResourceMapper.mapUserResourceToUser(userResource)).thenReturn(user);
         Mockito.doNothing().when(userService).updateUser(user);
 
         classInTest.updateExistingUser(userResource);
