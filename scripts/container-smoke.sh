@@ -216,6 +216,11 @@ curl -fsS -H "$admin_header" -X DELETE "$base/employee/4/delete" >/dev/null
 [[ "$(db_query 'SELECT COUNT(*) FROM employee WHERE id=4')" == 0 ]]
 echo 'Hibernate REST: employee, project, and client reads; transactional employee delete'
 
+curl -fsS -H "$admin_header" -H 'Content-Type: application/json' \
+    -d '{"clientId":1,"clientName":"updated client","projects":[]}' "$base/client/update" >/dev/null
+[[ "$(curl -fsS -H "$admin_header" "$base/client/1" | jq -r .clientName)" == 'updated client' ]]
+echo 'Hibernate REST: client update succeeds and refreshes the cached read'
+
 timeout 35s docker run --rm --network "$network" "${env_args[@]}" \
     -v "$PWD/target/test-classes:/checks:ro" --entrypoint java "$image" \
     -cp /app/snowman.jar:/checks com.mycompany.entapp.snowman.ContainerDependencyProbe
