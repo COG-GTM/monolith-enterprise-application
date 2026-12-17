@@ -90,8 +90,9 @@ Use a platform TCP startup probe and authenticated `GET /health` for readiness.
 The endpoint checks SQL and returns
 `200 {"status":"UP"}` or `503 {"status":"DOWN"}`, without connection or error
 details. This is **not** a general downstream check or a recommendation to
-restart the API on SQL outages. Jetty drains for up to 8 seconds on SIGTERM
-and closes its Spring context. Allow 10 seconds for termination.
+restart the API on SQL outages. On SIGTERM, Jetty stops accepting new connections
+and drains in-flight requests for up to 7 seconds. It then stops its workers
+before Spring closes the application context. Allow 10 seconds for termination.
 
 ## Explicit release step
 
