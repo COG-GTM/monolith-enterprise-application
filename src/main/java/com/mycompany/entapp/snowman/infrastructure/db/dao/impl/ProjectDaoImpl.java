@@ -19,11 +19,11 @@ public class ProjectDaoImpl extends AbstractHibernateDao implements ProjectDao {
 
     @Override
     public void saveProject(Project project) {
-        getCurrentSession().save(project);
+        getCurrentSession().merge(project);
     }
 
     @Override
     public void removeProject(int projectId) {
-        getCurrentSession().delete(projectId);
+        getCurrentSession().remove(getCurrentSession().getReference(Project.class, projectId));
     }
 }
