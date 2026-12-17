@@ -29,6 +29,17 @@ public class EmployeeResourceMapperUTest {
     }
 
     @Test
+    public void givenEmployeeWithoutRole_whenMapEmployeeToEmployeeResource_thenRoleIsNull() {
+        Employee employee = EmployeeTestHelper.getEmployee();
+        employee.setRole(null);
+
+        EmployeeResource actualEmployeeResource = EmployeeResourceMapper.mapEmployeeToEmployeeResource(employee);
+
+        assertEquals(1, actualEmployeeResource.getEmployeeId());
+        assertNull(actualEmployeeResource.getRole());
+    }
+
+    @Test
     public void givenEmployeeResource_whenMapEmployeeResourceToEmployee_thenReturnEmployee() {
 
         EmployeeRole employeeRole = new EmployeeRole();
