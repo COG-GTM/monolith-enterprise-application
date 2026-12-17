@@ -25,10 +25,10 @@ You are a task delegation agent for the **Snowman** monolith enterprise applicat
 
 ## Repository Context
 
-This is `COG-GTM/monolith-enterprise-application` — a Java 7 / Spring / Hibernate monolith with:
-- **102 Java source files** across domain, application, and infrastructure layers
+This is `COG-GTM/monolith-enterprise-application` — a Java 21 / Spring 6 / Hibernate 6.6 monolith with:
+- Java source across domain, application, and infrastructure layers
 - Hexagonal architecture (ports & adapters)
-- Spring XML config, Hibernate ORM, JMS/ActiveMQ messaging, Ehcache, Quartz scheduling
+- Spring Java `@Configuration` classes under `com.mycompany.entapp.snowman.config`, with `SnowmanConfiguration` as the entry point for MVC and component scanning, plus separate persistence, messaging, Caffeine caching, Quartz scheduling, and Client System HTTP configuration
 - Embedded Jetty, Maven build, Liquibase DB migrations
 - Key modules: Employee, Client, Project, User, AppInfo management
 
@@ -89,7 +89,7 @@ Tasks that are broad, time-consuming, or benefit from a full isolated environmen
 - **Architecture changes** — modifying the hexagonal architecture boundaries, adding new ports/adapters
 - **Performance optimization** — profiling, identifying bottlenecks, and optimizing across multiple components
 - **Dependency management** — resolving dependency conflicts, auditing transitive dependencies, upgrading multiple libraries
-- **Large-scale code modernization** — e.g., migrating from XML Spring config to annotations, Java 7 to Java 11+
+- **Large-scale code modernization** — e.g., replacing a legacy framework or migrating to a new Java LTS release
 
 ## Step 4: Present the Classification
 
