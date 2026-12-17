@@ -5,9 +5,12 @@
  */
 package com.mycompany.entapp.snowman.infrastructure.rest.resources;
 
+import com.fasterxml.jackson.annotation.JsonProperty;
+
 public class UserResource {
     private int userId;
     private String username;
+    @JsonProperty(access = JsonProperty.Access.WRITE_ONLY)
     private String password; //TODO password shouldn't be raw string
     private String email;
     private String firstName;
