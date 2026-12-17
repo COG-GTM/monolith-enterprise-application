@@ -9,6 +9,7 @@ import com.mycompany.entapp.snowman.domain.model.Employee;
 import com.mycompany.entapp.snowman.domain.service.EmployeeService;
 import com.mycompany.entapp.snowman.infrastructure.rest.mappers.EmployeeResourceMapper;
 import com.mycompany.entapp.snowman.infrastructure.rest.resources.EmployeeResource;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -33,6 +34,7 @@ public class EmployeeRestEndpoint {
     }
 
     @RequestMapping(value = "/create", method = RequestMethod.POST)
+    @PreAuthorize("hasRole('ADMIN')")
     public ResponseEntity createEmployee(@Valid EmployeeResource employeeResource) {
         Employee employee = EmployeeResourceMapper.mapEmployeeResourceToEmployee(employeeResource);
         employeeService.createEmployee(employee);
@@ -40,6 +42,7 @@ public class EmployeeRestEndpoint {
     }
 
     @RequestMapping(value = "/update", method = RequestMethod.POST)
+    @PreAuthorize("hasRole('ADMIN')")
     public ResponseEntity updateExistingEmployee(@Valid EmployeeResource employeeResource){
         Employee employee = EmployeeResourceMapper.mapEmployeeResourceToEmployee(employeeResource);
         employeeService.updateEmployee(employee);
@@ -47,6 +50,7 @@ public class EmployeeRestEndpoint {
     }
 
     @RequestMapping(value = "{employeeId}/delete", method = RequestMethod.DELETE)
+    @PreAuthorize("hasRole('ADMIN')")
     public ResponseEntity deleteExistingEmployee(@PathVariable Integer employeeId){
         employeeService.deleteEmployee(employeeId);
         return ResponseEntity.ok().build();

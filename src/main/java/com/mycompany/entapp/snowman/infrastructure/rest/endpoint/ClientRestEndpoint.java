@@ -10,6 +10,7 @@ import com.mycompany.entapp.snowman.infrastructure.rest.mappers.ClientResourceMa
 import com.mycompany.entapp.snowman.infrastructure.rest.resources.ClientResource;
 import com.mycompany.entapp.snowman.domain.model.Client;
 import com.mycompany.entapp.snowman.domain.service.ClientService;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -33,6 +34,7 @@ public class ClientRestEndpoint {
     }
 
     @RequestMapping(value = "/new", method = RequestMethod.POST)
+    @PreAuthorize("hasRole('ADMIN')")
     public void createClientInfo(@RequestBody ClientResource clientResource) {
         Client client = ClientResourceMapper.mapToClient(clientResource);
         try {
@@ -43,6 +45,7 @@ public class ClientRestEndpoint {
     }
 
     @RequestMapping(value = "/update", method = RequestMethod.POST)
+    @PreAuthorize("hasRole('ADMIN')")
     public void updateClientInfo(@RequestBody ClientResource clientResource) {
         Client client = ClientResourceMapper.mapToClient(clientResource);
         try {
@@ -53,6 +56,7 @@ public class ClientRestEndpoint {
     }
 
     @RequestMapping(value = "/{clientId}", method = RequestMethod.DELETE)
+    @PreAuthorize("hasRole('ADMIN')")
     public void deleteClientInfo(@PathVariable("clientId") Integer clientId) {
         try {
             clientService.deleteClient(clientId);

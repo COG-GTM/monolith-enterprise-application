@@ -9,6 +9,7 @@ import com.mycompany.entapp.snowman.domain.model.User;
 import com.mycompany.entapp.snowman.domain.service.UserService;
 import com.mycompany.entapp.snowman.infrastructure.rest.mappers.UserResourceMapper;
 import com.mycompany.entapp.snowman.infrastructure.rest.resources.UserResource;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -33,6 +34,7 @@ public class UserRestEndpoint {
     }
 
     @RequestMapping(value = "/create", method = RequestMethod.POST)
+    @PreAuthorize("hasRole('ADMIN')")
     public ResponseEntity createNewUser(@Valid UserResource userResource) {
         User user = UserResourceMapper.mapUserResourceToUser(userResource);
         userService.createUser(user);
@@ -40,6 +42,7 @@ public class UserRestEndpoint {
     }
 
     @RequestMapping(value = "/update", method = RequestMethod.POST)
+    @PreAuthorize("hasRole('ADMIN')")
     public ResponseEntity updateExistingUser(@Valid UserResource userResource){
         User user = UserResourceMapper.mapUserResourceToUser(userResource);
         userService.updateUser(user);
@@ -47,6 +50,7 @@ public class UserRestEndpoint {
     }
 
     @RequestMapping(value = "{userId}/delete", method = RequestMethod.DELETE)
+    @PreAuthorize("hasRole('ADMIN')")
     public ResponseEntity deleteUser(@PathVariable Integer userId) {
         userService.deleteUser(userId);
         return ResponseEntity.ok().build();

@@ -1,0 +1,49 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<beans xmlns="http://www.springframework.org/schema/beans"
+       xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+       xmlns:context="http://www.springframework.org/schema/context"
+       xmlns:mvc="http://www.springframework.org/schema/mvc"
+       xsi:schemaLocation="http://www.springframework.org/schema/beans http://www.springframework.org/schema/beans/spring-beans.xsd
+         http://www.springframework.org/schema/context http://www.springframework.org/schema/context/spring-context.xsd
+         http://www.springframework.org/schema/mvc http://www.springframework.org/schema/mvc/spring-mvc.xsd">
+
+    <context:property-placeholder location="classpath:security-test.properties"/>
+    <context:annotation-config/>
+    <mvc:annotation-driven/>
+
+    <import resource="classpath:META-INF/application-context-security.xml"/>
+
+    <bean class="com.mycompany.entapp.snowman.infrastructure.rest.endpoint.UserRestEndpoint"/>
+    <bean class="com.mycompany.entapp.snowman.infrastructure.rest.endpoint.EmployeeRestEndpoint"/>
+    <bean class="com.mycompany.entapp.snowman.infrastructure.rest.endpoint.ClientRestEndpoint"/>
+    <bean class="com.mycompany.entapp.snowman.infrastructure.rest.endpoint.ProjectRestEndpoint"/>
+    <bean class="com.mycompany.entapp.snowman.infrastructure.rest.endpoint.AppInfoRestEndpoint"/>
+    <bean class="com.mycompany.entapp.snowman.infrastructure.management.HealthCheckRestEndpoint"/>
+    <bean class="com.mycompany.entapp.snowman.infrastructure.management.CacheManagementRestEndpoint"/>
+
+    <bean id="userService" class="org.mockito.Mockito" factory-method="mock">
+        <constructor-arg type="java.lang.Class" value="com.mycompany.entapp.snowman.domain.service.UserService"/>
+    </bean>
+    <bean id="employeeService" class="org.mockito.Mockito" factory-method="mock">
+        <constructor-arg type="java.lang.Class" value="com.mycompany.entapp.snowman.domain.service.EmployeeService"/>
+    </bean>
+    <bean id="clientService" class="org.mockito.Mockito" factory-method="mock">
+        <constructor-arg type="java.lang.Class" value="com.mycompany.entapp.snowman.domain.service.ClientService"/>
+    </bean>
+    <bean id="projectService" class="org.mockito.Mockito" factory-method="mock">
+        <constructor-arg type="java.lang.Class" value="com.mycompany.entapp.snowman.domain.service.ProjectService"/>
+    </bean>
+    <bean id="applicationInfoService" class="org.mockito.Mockito" factory-method="mock">
+        <constructor-arg type="java.lang.Class" value="com.mycompany.entapp.snowman.domain.service.ApplicationInfoService"/>
+    </bean>
+    <bean id="healthCheck" class="org.mockito.Mockito" factory-method="mock">
+        <constructor-arg type="java.lang.Class" value="com.mycompany.entapp.snowman.application.healthcheck.HealthCheck"/>
+    </bean>
+    <bean id="dbHealthCheck" class="org.mockito.Mockito" factory-method="mock">
+        <constructor-arg type="java.lang.Class" value="com.mycompany.entapp.snowman.infrastructure.db.health.DBHealthCheck"/>
+    </bean>
+    <bean id="clientCacheService" class="org.mockito.Mockito" factory-method="mock">
+        <constructor-arg type="java.lang.Class" value="com.mycompany.entapp.snowman.application.cache.ClientCacheService"/>
+    </bean>
+
+</beans>

@@ -17,6 +17,7 @@
 - [Caching](#caching)
 - [Uber Jar](#uber-jar)
 - [Embedded Jetty](#embedded-jetty)
+- [Security](#security)
 - [Database Migration](#database-migration)
 - [Scalability](#scalability)
 - [Clustering](#clustering)
@@ -107,6 +108,21 @@ Use `Snowman.jar`: `run.sh` launches the thin jar, which has no `Main-Class`.
 
 Known issue: with `hibernate.hbm2ddl.auto=validate`, startup currently fails with
 `Schema-validation: missing table [hibernate_sequence]` because the Liquibase changelog does not create that table.
+
+### <a name="security"></a>Security
+
+All routes except `GET /health` require HTTP Basic authentication. Any authenticated user can read resources;
+`ROLE_ADMIN` is required for create, update, delete, and `/cache/*/clear` operations. No users are configured by
+default, so a new installation rejects all requests other than the health check.
+
+Supply a users properties file with one entry per user in the format
+`username=<bcrypt hash>,ROLE_USER|ROLE_ADMIN,enabled`. Set the file location with
+`-Dsnowman.security.users.file=file:/path/to/security-users.properties` or the
+`SNOWMAN_SECURITY_USERS_FILE` environment variable. Spring Security 4.2 accepts `$2a$` BCrypt hashes; for example:
+
+```bash
+htpasswd -bnBC 10 "" pw | tr -d ':\n' | sed 's/^\$2y/\$2a/'
+```
 
 #### Test
 
