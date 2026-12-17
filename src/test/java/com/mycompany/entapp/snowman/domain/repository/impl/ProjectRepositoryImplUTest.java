@@ -19,6 +19,7 @@ import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.Mockito;
 import org.mockito.junit.MockitoJUnitRunner;
+import org.springframework.context.annotation.AnnotationConfigUtils;
 import org.springframework.context.support.GenericXmlApplicationContext;
 
 import java.util.concurrent.CountDownLatch;
@@ -101,6 +102,7 @@ public class ProjectRepositoryImplUTest {
 
         try (var context = new GenericXmlApplicationContext();
              var executor = Executors.newFixedThreadPool(2)) {
+            AnnotationConfigUtils.registerAnnotationConfigProcessors(context);
             context.load("classpath:META-INF/application-context-cache.xml");
             context.registerBean(ClientDao.class, () -> clientDao);
             context.registerBean(ProjectDao.class, () -> projectDao);
