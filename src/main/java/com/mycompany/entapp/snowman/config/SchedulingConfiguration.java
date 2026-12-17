@@ -38,6 +38,7 @@ public class SchedulingConfiguration {
     SchedulerFactoryBean schedulerFactoryBean(@Value("${scheduler.enabled}") boolean enabled,
                                                JobDetail reportingSnapshotJob, SimpleTrigger simpleTrigger) {
         var scheduler = new SchedulerFactoryBean();
+        scheduler.setSchedulerName("org.springframework.scheduling.quartz.SchedulerFactoryBean#0");
         scheduler.setAutoStartup(enabled);
         scheduler.setJobDetails(reportingSnapshotJob);
         scheduler.setTriggers(simpleTrigger);
