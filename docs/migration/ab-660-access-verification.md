@@ -27,7 +27,7 @@ impersonated by approved operators or runners. Application roles are not Cloud
 Run IAM/administrative roles. Cloud Run deployment and DB migrations use separate
 least-privilege identities with no application administrator assignment.
 
-| Caller | Cloud Run ingress | Exact `GET /health` and `GET /app/info` | All other application requests, including `/user`, `/cache`, employee/client/project records and mutations |
+| Caller | Cloud Run ingress | Exact GETs: `/health`, `/app/info`, `/actuator/health`, `/actuator/health/liveness`, `/actuator/health/readiness` | All other application requests, including OpenAPI docs (`/v3/api-docs`, `/v3/api-docs.yaml`), `/user`, `/cache`, employee/client/project records and mutations |
 | --- | --- | --- | --- |
 | Unauthenticated, non-invoker, or outside approved ingress | Denied before application | — | — |
 | Invoker with missing, invalid, expired, or wrong-audience app token | Allowed | App 401 | App 401 |

@@ -127,6 +127,21 @@ and applying the database migration, run it with:
 java -jar target/Snowman.jar
 ```
 
+### Health probes and OpenAPI
+
+- `GET /actuator/health` reports aggregate health. `GET /actuator/health/liveness`
+  reports process liveness, independent of MySQL. `GET /actuator/health/readiness`
+  checks whether the application is accepting traffic and can query MySQL. All
+  three require a Snowman operator or administrator token per the pilot's
+  [access policy](docs/migration/ab-660-access-verification.md). They expose no
+  component details. ActiveMQ is not contacted: its failover transport can block
+  while reconnecting.
+- `GET /v3/api-docs` (JSON) and `GET /v3/api-docs.yaml` (YAML) serve OpenAPI 3 with
+  a Snowman administrator's Google ID token in the `Authorization: Bearer` header.
+  No Swagger UI is served.
+- The existing `/health` and `/app/info` routes still require an operator or
+  administrator token.
+
 ### <a name="database-migration"></a>Database Migration
 
 Database updates are implemented using patches via changesets with a database migration tool in [liquibase](http://www.liquibase.org/)
