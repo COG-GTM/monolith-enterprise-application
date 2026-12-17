@@ -56,7 +56,7 @@ backend web service.
 #### Prerequisites
 
 - JDK 17+ (the code targets Java 17 / Jakarta EE: Spring 7, Jetty 12 (EE 11), Hibernate ORM 7)
-- Maven 3
+- Maven 3.6.3+
 - MySQL 8 on `localhost:3306` with database `snowman`, started with `lower_case_table_names=1`
   (the Liquibase schema creates lower-case tables such as `employee`)
 - ActiveMQ on `localhost:61616`
