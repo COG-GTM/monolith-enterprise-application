@@ -9,16 +9,12 @@ import com.mycompany.entapp.snowman.domain.exception.SnowmanException;
 import com.mycompany.entapp.snowman.domain.model.Client;
 import com.mycompany.entapp.snowman.domain.model.Project;
 import com.mycompany.entapp.snowman.domain.repository.ClientRepository;
-import org.junit.Before;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.Mockito;
 import org.mockito.runners.MockitoJUnitRunner;
-import org.springframework.http.HttpStatus;
-import org.springframework.http.ResponseEntity;
-import org.springframework.web.client.RestTemplate;
 
 import java.util.Collections;
 
@@ -31,17 +27,8 @@ public class ClientServiceImplUTest {
     @Mock
     private ClientRepository clientRepository;
 
-    @Mock
-    private RestTemplate restTemplate;
-
     @InjectMocks
     private ClientServiceImpl classUnderTest = new ClientServiceImpl();
-
-    @Before
-    public void setUp() {
-        Mockito.when(restTemplate.getForEntity(Mockito.anyString(), Mockito.eq(String.class), Mockito.<Object>anyVararg()))
-            .thenReturn(new ResponseEntity<>("{\"project\":[]}", HttpStatus.OK));
-    }
 
     @Test
     public void testGetClient() throws Exception {
@@ -56,7 +43,7 @@ public class ClientServiceImplUTest {
         assertTrue(actualClient != null);
         assertEquals(client, actualClient);
         Mockito.verify(clientRepository, times(1)).getClient(clientId);
-        Mockito.verify(restTemplate, times(1)).getForEntity(Mockito.anyString(), Mockito.eq(String.class), Mockito.eq(clientId));
+        assertTrue(actualClient.getProjects().isEmpty());
     }
 
     @Test
