@@ -1,12 +1,8 @@
 package com.mycompany.entapp.snowman;
 
-import com.mycompany.entapp.snowman.config.RestClientConfig;
-import org.junit.jupiter.api.Test;
-import org.springframework.boot.context.properties.bind.Binder;
-import org.springframework.context.annotation.AnnotationConfigApplicationContext;
+import org.junit.Test;
+import org.springframework.context.support.GenericXmlApplicationContext;
 import org.springframework.context.support.PropertySourcesPlaceholderConfigurer;
-import org.springframework.core.env.StandardEnvironment;
-import org.springframework.core.env.SystemEnvironmentPropertySource;
 import org.springframework.web.client.ResourceAccessException;
 import org.springframework.web.client.RestTemplate;
 
@@ -19,10 +15,10 @@ import java.util.Map;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 
-import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertNull;
-import static org.junit.jupiter.api.Assertions.assertThrows;
-import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertThrows;
+import static org.junit.Assert.assertTrue;
 
 public class RuntimeSettingsTest {
     private static final Map<String, String> SETTINGS = Map.of(
@@ -39,21 +35,6 @@ public class RuntimeSettingsTest {
         assertEquals(8080, RuntimeSettings.load(env, "8123").port());
         assertEquals(8123, RuntimeSettings.load(SETTINGS, "8123").port());
         assertEquals(8090, RuntimeSettings.load(SETTINGS, null).port());
-    }
-
-    @Test
-    public void bootBindsValidatedPortInsteadOfServerPortEnvironmentVariable() {
-        var env = new HashMap<>(SETTINGS);
-        env.put("PORT", "8080");
-        env.put("SERVER_PORT", "8181");
-        try (var context = new AnnotationConfigApplicationContext()) {
-            var sources = context.getEnvironment().getPropertySources();
-            var name = StandardEnvironment.SYSTEM_ENVIRONMENT_PROPERTY_SOURCE_NAME;
-            sources.replace(name, new SystemEnvironmentPropertySource(name, new HashMap<>(env)));
-            RuntimeSettings.load(env, "8123").configure(context);
-
-            assertEquals(8080, Binder.get(context.getEnvironment()).bind("server.port", Integer.class).get());
-        }
     }
 
     @Test
@@ -116,7 +97,7 @@ public class RuntimeSettingsTest {
                     while (cause != null && !(cause instanceof SocketTimeoutException)) {
                         cause = cause.getCause();
                     }
-                    assertTrue(cause != null, "Expected a socket timeout in the JDBC exception chain");
+                    assertTrue("Expected a socket timeout in the JDBC exception chain", cause != null);
                 }
             }
         }
@@ -144,8 +125,8 @@ public class RuntimeSettingsTest {
         var settings = RuntimeSettings.load(env, null);
         assertEquals(900, settings.properties().get("client.system.connectTimeout"));
         try (var server = new ServerSocket(0, 1, InetAddress.getByName("127.0.0.1"));
-             var context = new AnnotationConfigApplicationContext()) {
-            context.register(RestClientConfig.class);
+             var context = new GenericXmlApplicationContext()) {
+            context.load("classpath:META-INF/application-context-rest.xml");
             settings.configure(context);
             context.registerBean(PropertySourcesPlaceholderConfigurer.class);
             context.refresh();

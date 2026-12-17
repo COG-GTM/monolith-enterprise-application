@@ -8,16 +8,16 @@ package com.mycompany.entapp.snowman.domain.service.impl;
 import com.mycompany.entapp.snowman.domain.ProjectTestHelper;
 import com.mycompany.entapp.snowman.domain.model.Project;
 import com.mycompany.entapp.snowman.domain.repository.ProjectRepository;
-import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.Test;
+import org.junit.runner.RunWith;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.Mockito;
-import org.mockito.junit.jupiter.MockitoExtension;
+import org.mockito.junit.MockitoJUnitRunner;
 
-import static org.junit.jupiter.api.Assertions.*;
+import static org.junit.Assert.*;
 
-@ExtendWith(MockitoExtension.class)
+@RunWith(MockitoJUnitRunner.class)
 public class ProjectServiceImplUTest {
 
     private static final int PROJECT_ID = 1;
@@ -91,12 +91,12 @@ public class ProjectServiceImplUTest {
         Mockito.verify(projectRepository, Mockito.times(1)).removeProject(PROJECT_ID);
     }
 
-    @Test
+    @Test(expected = RuntimeException.class)
     public void testDeleteExistingProjectThatDoesNotExistShouldThrowException() {
 
         Mockito.when(projectRepository.findProject(PROJECT_ID)).thenReturn(null);
 
-        assertThrows(RuntimeException.class, () -> classUnderTest.deleteProject(PROJECT_ID));
+        classUnderTest.deleteProject(PROJECT_ID);
     }
 
 }

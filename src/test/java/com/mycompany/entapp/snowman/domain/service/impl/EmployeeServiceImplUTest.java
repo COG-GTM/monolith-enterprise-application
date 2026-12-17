@@ -8,16 +8,16 @@ package com.mycompany.entapp.snowman.domain.service.impl;
 import com.mycompany.entapp.snowman.domain.EmployeeTestHelper;
 import com.mycompany.entapp.snowman.domain.model.Employee;
 import com.mycompany.entapp.snowman.domain.repository.EmployeeRepository;
-import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.Test;
+import org.junit.runner.RunWith;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.Mockito;
-import org.mockito.junit.jupiter.MockitoExtension;
+import org.mockito.junit.MockitoJUnitRunner;
 
-import static org.junit.jupiter.api.Assertions.*;
+import static org.junit.Assert.*;
 
-@ExtendWith(MockitoExtension.class)
+@RunWith(MockitoJUnitRunner.class)
 public class EmployeeServiceImplUTest {
 
     private static final int EMPLOYEE_ID = 3;
@@ -65,12 +65,12 @@ public class EmployeeServiceImplUTest {
 
     }
 
-    @Test
+    @Test(expected = RuntimeException.class)
     public void testUpdateEmployeeShouldThrowExceptionWhenNoExistingEmployeeFound() {
         Employee employee = new Employee();
         employee.setId(EMPLOYEE_ID);
         Mockito.when(employeeRepository.findEmployee(EMPLOYEE_ID)).thenReturn(null);
-        assertThrows(RuntimeException.class, () -> classUnderTest.updateEmployee(employee));
+        classUnderTest.updateEmployee(employee);
     }
 
     @Test
@@ -86,10 +86,10 @@ public class EmployeeServiceImplUTest {
         Mockito.verify(employeeRepository, Mockito.times(1)).removeEmployee(EMPLOYEE_ID);
     }
 
-    @Test
+    @Test(expected = RuntimeException.class)
     public void testDeleteEmployeeShouldThrowExceptionWhenNoExistingEmployeeFound() {
         Mockito.when(employeeRepository.findEmployee(EMPLOYEE_ID)).thenReturn(null);
-        assertThrows(RuntimeException.class, () -> classUnderTest.deleteEmployee(EMPLOYEE_ID));
+        classUnderTest.deleteEmployee(EMPLOYEE_ID);
     }
 
 }
