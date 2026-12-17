@@ -6,8 +6,10 @@
 package com.mycompany.entapp.snowman;
 
 import org.eclipse.jetty.server.Connector;
+import org.eclipse.jetty.server.Handler;
 import org.eclipse.jetty.server.Server;
 import org.eclipse.jetty.server.ServerConnector;
+import org.eclipse.jetty.server.handler.SizeLimitHandler;
 import org.eclipse.jetty.webapp.WebAppContext;
 
 import java.net.URL;
@@ -15,6 +17,7 @@ import java.net.URL;
 public class EnterpriseApplication {
 
     private static final int DEFAULT_PORT = 8090;
+    private static final long DEFAULT_MAX_REQUEST_BODY_BYTES = 1024 * 1024;
 
     private EnterpriseApplication() {
     }
@@ -29,13 +32,15 @@ public class EnterpriseApplication {
 
         server.setConnectors(new Connector[]{serverConnector});
 
+        long maxRequestBodyBytes = resolveMaxRequestBodyBytes();
         WebAppContext webAppContext = new WebAppContext();
         webAppContext.setDescriptor(getResource("webapp/WEB-INF/web.xml"));
         webAppContext.setResourceBase(getResource("webapp"));
         webAppContext.setContextPath("/");
         webAppContext.setParentLoaderPriority(true);
+        webAppContext.setMaxFormContentSize((int) maxRequestBodyBytes);
 
-        server.setHandler(webAppContext);
+        server.setHandler(createRequestBodyLimitHandler(webAppContext, maxRequestBodyBytes));
         server.start();
 
         Runtime.getRuntime().addShutdownHook(new Thread(new Runnable() {
@@ -71,5 +76,19 @@ public class EnterpriseApplication {
         } catch (NumberFormatException ex) {
             return DEFAULT_PORT;
         }
+    }
+
+    private static long resolveMaxRequestBodyBytes() {
+        try {
+            return Long.parseLong(System.getProperty("maxRequestBodyBytes"));
+        } catch (NumberFormatException ex) {
+            return DEFAULT_MAX_REQUEST_BODY_BYTES;
+        }
+    }
+
+    static Handler createRequestBodyLimitHandler(Handler delegate, long maxBytes) {
+        SizeLimitHandler handler = new SizeLimitHandler(maxBytes, -1);
+        handler.setHandler(delegate);
+        return handler;
     }
 }

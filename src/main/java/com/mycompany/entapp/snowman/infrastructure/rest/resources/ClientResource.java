@@ -9,8 +9,11 @@ import java.util.List;
 
 public class ClientResource {
 
+    public static final int MAX_PROJECTS = 100;
+
     private int clientId;
     private String clientName;
+    @javax.validation.constraints.Size(max = MAX_PROJECTS)
     private List<ProjectResource> projects;
 
     public int getClientId() {

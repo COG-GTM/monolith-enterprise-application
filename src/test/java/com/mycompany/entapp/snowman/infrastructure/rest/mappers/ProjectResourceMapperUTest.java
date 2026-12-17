@@ -11,9 +11,11 @@ import org.joda.time.DateTime;
 import org.junit.Test;
 
 import java.util.Date;
+import java.util.Set;
 
 import static org.junit.Assert.assertEquals;
-import static org.junit.Assert.fail;
+import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertTrue;
 
 public class ProjectResourceMapperUTest {
 
@@ -59,7 +61,22 @@ public class ProjectResourceMapperUTest {
 
     @Test
     public void testMapToProjects() throws Exception {
-        fail("To be Implemented");
+        ProjectResource projectResource = new ProjectResource();
+        projectResource.setProjectId(1);
+        projectResource.setTitle("Project Title");
+
+        Set<Project> projects = ProjectResourceMapper.mapToProjects(java.util.Collections.singletonList(projectResource));
+
+        assertEquals(1, projects.size());
+        assertEquals("Project Title", projects.iterator().next().getProjectTitle());
+    }
+
+    @Test
+    public void testMapToProjectsWithNullResources() {
+        Set<Project> projects = ProjectResourceMapper.mapToProjects(null);
+
+        assertNotNull(projects);
+        assertTrue(projects.isEmpty());
     }
 
 }

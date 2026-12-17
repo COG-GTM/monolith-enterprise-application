@@ -10,6 +10,7 @@ import com.mycompany.entapp.snowman.infrastructure.rest.mappers.ClientResourceMa
 import com.mycompany.entapp.snowman.infrastructure.rest.resources.ClientResource;
 import com.mycompany.entapp.snowman.domain.model.Client;
 import com.mycompany.entapp.snowman.domain.service.ClientService;
+import javax.validation.Valid;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -33,7 +34,7 @@ public class ClientRestEndpoint {
     }
 
     @RequestMapping(value = "/new", method = RequestMethod.POST)
-    public void createClientInfo(@RequestBody ClientResource clientResource) {
+    public void createClientInfo(@Valid @RequestBody ClientResource clientResource) {
         Client client = ClientResourceMapper.mapToClient(clientResource);
         try {
             clientService.createClient(client);
@@ -43,7 +44,7 @@ public class ClientRestEndpoint {
     }
 
     @RequestMapping(value = "/update", method = RequestMethod.POST)
-    public void updateClientInfo(@RequestBody ClientResource clientResource) {
+    public void updateClientInfo(@Valid @RequestBody ClientResource clientResource) {
         Client client = ClientResourceMapper.mapToClient(clientResource);
         try {
             clientService.updateClient(client);
