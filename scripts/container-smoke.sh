@@ -202,6 +202,9 @@ run_app 8085 fixture -e PORT=8085
 retry 45 probe_up
 echo 'Authenticated readiness: GET /health on PORT=8085 returns 200 {"status":"UP"}'
 [[ "$(curl -fsS -H "$operator_header" "$base/app/info" | jq -r .version)" == 1.0.0 ]]
+[[ "$(curl -fsS -H "$admin_header" "$base/app/info/" | jq -cS .)" == '{"id":1,"version":"1.0.0"}' ]]
+[[ "$(curl -sS -H "$operator_header" -o /dev/null -w '%{http_code}' "$base/app/info/")" == 403 ]]
+echo 'Spring MVC: legacy trailing-slash route preserves its JSON and authorization'
 [[ "$(curl -sS -H "$operator_header" -o /dev/null -w '%{http_code}' "$base/user/4")" == 403 ]]
 [[ "$(curl -fsS -H "$admin_header" "$base/user/4" | jq -c 'keys')" == '["userId","username"]' ]]
 curl -fsS -H "$admin_header" "$base/cache/clientFindCache/clear" >/dev/null

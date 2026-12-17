@@ -5,6 +5,7 @@
  */
 package com.mycompany.entapp.snowman.domain.repository.impl;
 
+import com.mycompany.entapp.snowman.config.CacheConfiguration;
 import com.mycompany.entapp.snowman.domain.ProjectTestHelper;
 import com.mycompany.entapp.snowman.domain.model.Client;
 import com.mycompany.entapp.snowman.domain.model.Project;
@@ -18,8 +19,7 @@ import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.Mockito;
 import org.mockito.junit.jupiter.MockitoExtension;
-import org.springframework.context.annotation.AnnotationConfigUtils;
-import org.springframework.context.support.GenericXmlApplicationContext;
+import org.springframework.context.annotation.AnnotationConfigApplicationContext;
 
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
@@ -99,10 +99,9 @@ public class ProjectRepositoryImplUTest {
             return null;
         }).when(projectDao).removeProject(PROJECT_ID);
 
-        try (var context = new GenericXmlApplicationContext();
+        try (var context = new AnnotationConfigApplicationContext();
              var executor = Executors.newFixedThreadPool(2)) {
-            AnnotationConfigUtils.registerAnnotationConfigProcessors(context);
-            context.load("classpath:META-INF/application-context-cache.xml");
+            context.register(CacheConfiguration.class);
             context.registerBean(ClientDao.class, () -> clientDao);
             context.registerBean(ProjectDao.class, () -> projectDao);
             context.registerBean(ClientRepositoryImpl.class);
