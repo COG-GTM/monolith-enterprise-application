@@ -6,6 +6,7 @@
 package com.mycompany.entapp.snowman.domain.service.impl;
 
 import com.mycompany.entapp.snowman.domain.ProjectTestHelper;
+import com.mycompany.entapp.snowman.domain.model.Client;
 import com.mycompany.entapp.snowman.domain.model.Project;
 import com.mycompany.entapp.snowman.domain.repository.ProjectRepository;
 import org.junit.Test;
@@ -82,13 +83,16 @@ public class ProjectServiceImplUTest {
     @Test
     public void testDeleteExistingProjectShouldDeleteExistingProject() {
         Project existingProject = ProjectTestHelper.getProject();
+        Client client = new Client();
+        client.setId(2);
+        existingProject.setClient(client);
 
         Mockito.when(projectRepository.findProject(PROJECT_ID)).thenReturn(existingProject);
-        Mockito.doNothing().when(projectRepository).removeProject(PROJECT_ID);
+        Mockito.doNothing().when(projectRepository).removeProject(PROJECT_ID, client.getId());
 
         classUnderTest.deleteProject(PROJECT_ID);
 
-        Mockito.verify(projectRepository, Mockito.times(1)).removeProject(PROJECT_ID);
+        Mockito.verify(projectRepository, Mockito.times(1)).removeProject(PROJECT_ID, client.getId());
     }
 
     @Test(expected = RuntimeException.class)

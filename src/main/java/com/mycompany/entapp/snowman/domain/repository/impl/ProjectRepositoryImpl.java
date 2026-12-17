@@ -28,9 +28,9 @@ public class ProjectRepositoryImpl implements ProjectRepository {
         projectDao.saveProject(project);
     }
 
-    @CacheEvict(value = "clientFindCache", allEntries = true)
+    @CacheEvict(value = "clientFindCache", key = "#clientId")
     @Override
-    public void removeProject(int projectId) {
+    public void removeProject(int projectId, int clientId) {
         projectDao.removeProject(projectId);
     }
 }

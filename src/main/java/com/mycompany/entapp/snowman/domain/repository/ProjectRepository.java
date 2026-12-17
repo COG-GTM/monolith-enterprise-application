@@ -10,5 +10,5 @@ import com.mycompany.entapp.snowman.domain.model.Project;
 public interface ProjectRepository {
     Project findProject(int projectId);
     void saveProject(Project project);
-    void removeProject(int projectId);
+    void removeProject(int projectId, int clientId);
 }

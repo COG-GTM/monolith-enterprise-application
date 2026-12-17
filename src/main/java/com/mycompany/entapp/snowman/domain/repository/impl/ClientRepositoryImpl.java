@@ -19,7 +19,7 @@ public class ClientRepositoryImpl implements ClientRepository {
     @Autowired
     private ClientDao clientDao;
 
-    @Cacheable(value = "clientFindCache", key = "#clientId")
+    @Cacheable(value = "clientFindCache", key = "#clientId", sync = true)
     @Override
     public Client getClient(int clientId){
         return clientDao.getClient(clientId);
