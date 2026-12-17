@@ -29,11 +29,12 @@ script needs Docker, Bash, `curl`, `jq`, `openssl`, `awk`, `grep`, and GNU
 coreutils (`date`, `dirname`, `mktemp`, `rm`, `sleep`, `timeout`).
 
 The recorded run used Ubuntu (linux/amd64), OpenJDK 21.0.13.1, Maven 3.6.3,
-Docker 29.9.2, and Buildx 0.38.1. From the repository root:
+Docker 29.9.2, and Buildx 0.38.1. On the current branch, run these commands
+from the repository root to verify the Spring Boot artifact:
 
 ```bash
 mvn -B -ntp clean verify
-sha256sum target/Snowman-jar-with-dependencies.jar
+sha256sum target/Snowman.jar
 docker pull mysql:8.0@sha256:7dcddc01f13bab2f15cde676d44d01f61fc9f99fe7785e86196dfc07d358ae2b
 docker pull apache/activemq-classic:5.18.7@sha256:65814d0a18a16bef9096ce7829fcb27e501e281e0ef1064857b9eded4927508c
 docker buildx build --builder default --provenance=false --output=type=docker,rewrite-timestamp=true \
