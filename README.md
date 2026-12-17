@@ -103,7 +103,27 @@ java -jar target/Snowman.jar              # listens on port 8090
 java -Dport=9090 -jar target/Snowman.jar  # custom port
 ```
 
-Use `Snowman.jar`: `run.sh` launches the thin jar, which has no `Main-Class`.
+`./run.sh` runs the same jar and passes `JAVA_OPTS` to the JVM (on JDK 17 use
+`JAVA_OPTS="--add-opens java.base/java.lang=ALL-UNNAMED"`).
+
+#### Datadog APM tracing
+
+`mvn package` also writes the Datadog Java agent to `target/dd-java-agent.jar`. Tracing is off by default;
+`run.sh` attaches the agent only when `DD_TRACE_ENABLED=true`, and the agent reads the standard `DD_*` variables:
+
+```bash
+DD_TRACE_ENABLED=true DD_ENV=prod DD_VERSION=1.0 DD_AGENT_HOST=localhost ./run.sh
+```
+
+`DD_SERVICE` defaults to `snowman`, and `DD_HTTP_SERVER_TAG_QUERY_STRING` defaults to `false` because the write
+endpoints take emails, names and passwords as query parameters. Requests show up in APM as `servlet.request` spans with one resource per
+endpoint (`GET /user/{userId}`, `GET /client/{clientId}`, ...), so p95 per endpoint is on the service page.
+Spans go to a Datadog Agent at `DD_AGENT_HOST:DD_TRACE_AGENT_PORT` (default `localhost:8126`); the API key
+(`DD_API_KEY`) belongs to that Agent, never to this repo. `DD_TRACE_DEBUG=true` logs every span with its tags, before the error-message scrubbing below, so use it only locally.
+
+Error spans keep the exception type and stack frames but not the exception message, which can echo submitted values
+such as passwords; `error.message` reads `[redacted]` so Error Tracking still groups them. Set
+`SNOWMAN_TRACE_KEEP_ERROR_MESSAGES=true` to keep messages.
 
 #### Test
 
