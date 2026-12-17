@@ -67,9 +67,9 @@ def main():
     ap.add_argument("paths", nargs="+")
     args = ap.parse_args()
     for path in args.paths:
-        _, _, id_range = path.partition("@")
+        template, sep, id_range = path.partition("@")
         lo, _, hi = id_range.partition("-")
-        if id_range and not (lo.isdigit() and hi.isdigit() and int(lo) <= int(hi)):
+        if ("{id}" in template) != bool(sep) or (sep and not (lo.isdigit() and hi.isdigit() and int(lo) <= int(hi))):
             ap.error("invalid id range in %s" % path)
     url = urlparse(args.base)
     for path in args.paths:
