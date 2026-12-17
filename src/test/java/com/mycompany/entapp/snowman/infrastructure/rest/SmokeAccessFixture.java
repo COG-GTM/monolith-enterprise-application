@@ -1,9 +1,13 @@
 package com.mycompany.entapp.snowman.infrastructure.rest;
 
 import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.Set;
 
 public final class SmokeAccessFixture {
+    private static final Path DRAIN_PROBES_COMPLETE = Path.of("/tmp/snowman-drain-probes-complete");
+
     private SmokeAccessFixture() {
     }
 
@@ -13,7 +17,13 @@ public final class SmokeAccessFixture {
             case "local.synthetic.slow-operator", "local.synthetic.stalled-operator" -> {
                 System.out.println("Smoke: in-flight request entered verifier");
                 try {
-                    Thread.sleep("local.synthetic.stalled-operator".equals(token) ? 20_000 : 4_000);
+                    if ("local.synthetic.stalled-operator".equals(token)) {
+                        Thread.sleep(20_000);
+                    } else {
+                        while (!Files.exists(DRAIN_PROBES_COMPLETE)) {
+                            Thread.sleep(25);
+                        }
+                    }
                 } catch (InterruptedException e) {
                     Thread.currentThread().interrupt();
                     throw new IOException(e);

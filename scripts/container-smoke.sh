@@ -320,7 +320,7 @@ fresh_connection=$(docker exec "$app" env LC_ALL=C bash -c 'exec 3<>/dev/tcp/127
     exit 1
 }
 [[ "$fresh_connection" == *'Connection refused'* ]]
-kill -0 "$slow_pid"
+docker exec "$app" touch /tmp/snowman-drain-probes-complete
 wait "$stop_pid"
 wait "$slow_pid"
 [[ "$( < "$slow_response")" == '{"status":"UP"} 200' ]]
