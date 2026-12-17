@@ -104,7 +104,7 @@ reporting_cadence() {
 }
 
 stop_app() {
-    local expected_drain=${1:-completed} elapsed start code logs
+    local expected_drain=${1:-completed} expected_workers=${2:-stopped} elapsed start code logs
     start=$(date +%s%N)
     docker stop -t 9 "$app" >/dev/null
     elapsed=$(( ($(date +%s%N) - start) / 1000000 ))
@@ -118,7 +118,14 @@ stop_app() {
         echo 'SIGTERM failed: Jetty stop failed' >&2
         return 1
     fi
-    [[ "$logs" == *'Shutdown resources closed: Jetty and Spring context'* ]]
+    if [[ "$expected_workers" == running ]]; then
+        [[ "$logs" == *'Shutdown incomplete: Jetty workers still running'* ]]
+        [[ "$logs" != *'Shutdown resources closed: Jetty and Spring context'* ]]
+        echo 'SIGTERM: reported incomplete shutdown with live Jetty workers'
+    else
+        [[ "$logs" == *'Shutdown resources closed: Jetty and Spring context'* ]]
+        [[ "$logs" != *'Shutdown incomplete: Jetty workers still running'* ]]
+    fi
     [[ "$logs" == *"Shutdown drain $expected_drain"* ]]
     if [[ "$expected_drain" == completed ]]; then
         [[ "$logs" != *'Shutdown drain timed out'* && "$logs" != *'Shutdown drain failed'* ]]
@@ -339,7 +346,7 @@ curl --silent --max-time 12 -H 'Authorization: Bearer local.synthetic.stalled-op
 stalled_pid=$!
 retry 5 in_flight
 kill -0 "$stalled_pid"
-stop_app 'timed out'
+stop_app 'timed out' running
 wait "$stalled_pid" || true
 
 run_app 8090 fixture -e SNOWMAN_SCHEDULER_ENABLED=true

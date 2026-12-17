@@ -34,6 +34,8 @@ import org.springframework.core.env.MapPropertySource;
 
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 
@@ -86,17 +88,23 @@ public class EnterpriseApplication {
     @ImportAutoConfiguration({ServletWebServerFactoryAutoConfiguration.class, DispatcherServletAutoConfiguration.class,
             LifecycleAutoConfiguration.class})
     static class WebBootstrap {
+        private final ShutdownThreadPool workers = new ShutdownThreadPool();
         private volatile boolean jettyStopFailed;
 
         void reportShutdown() {
-            if (!jettyStopFailed) {
+            if (jettyStopFailed) {
+                return;
+            }
+            if (workers.hasLiveThreads()) {
+                System.err.println("Shutdown incomplete: Jetty workers still running");
+            } else {
                 System.out.println("Shutdown resources closed: Jetty and Spring context");
             }
         }
 
         @Bean
         JettyServletWebServerFactory jettyServletWebServerFactory() {
-            return new JettyServletWebServerFactory() {
+            var factory = new JettyServletWebServerFactory() {
                 @Override
                 protected JettyWebServer getJettyWebServer(Server server) {
                     var graceful = new GracefulHandler(server.getHandler());
@@ -141,17 +149,15 @@ public class EnterpriseApplication {
                     };
                 }
             };
+            workers.setStopTimeout(1_000);
+            factory.setThreadPool(workers);
+            return factory;
         }
 
         @Bean
         WebServerFactoryCustomizer<JettyServletWebServerFactory> snowmanJettyErrors() {
             return factory -> {
-                factory.addServerCustomizers(server -> {
-                    server.setErrorHandler(new SnowmanErrorHandler());
-                    if (server.getThreadPool() instanceof QueuedThreadPool workers) {
-                        workers.setStopTimeout(1_000);
-                    }
-                });
+                factory.addServerCustomizers(server -> server.setErrorHandler(new SnowmanErrorHandler()));
                 factory.addConfigurations(new AbstractConfiguration(new AbstractConfiguration.Builder()) {
                     @Override
                     public void configure(WebAppContext context) {
@@ -159,6 +165,27 @@ public class EnterpriseApplication {
                     }
                 });
             };
+        }
+    }
+
+    private static final class ShutdownThreadPool extends QueuedThreadPool {
+        private final Set<Thread> threads = ConcurrentHashMap.newKeySet();
+
+        @Override
+        public Thread newThread(Runnable runnable) {
+            Thread thread = super.newThread(runnable);
+            threads.add(thread);
+            return thread;
+        }
+
+        @Override
+        protected void removeThread(Thread thread) {
+            super.removeThread(thread);
+            threads.remove(thread);
+        }
+
+        boolean hasLiveThreads() {
+            return threads.stream().anyMatch(Thread::isAlive);
         }
     }
 }

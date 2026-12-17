@@ -4,6 +4,8 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
 
 public final class SmokeAccessFixture {
     private static final Path DRAIN_PROBES_COMPLETE = Path.of("/tmp/snowman-drain-probes-complete");
@@ -18,7 +20,8 @@ public final class SmokeAccessFixture {
                 System.out.println("Smoke: in-flight request entered verifier");
                 try {
                     if ("local.synthetic.stalled-operator".equals(token)) {
-                        Thread.sleep(20_000);
+                        CompletableFuture.runAsync(() -> { },
+                            CompletableFuture.delayedExecutor(20, TimeUnit.SECONDS)).join();
                     } else {
                         while (!Files.exists(DRAIN_PROBES_COMPLETE)) {
                             Thread.sleep(25);
