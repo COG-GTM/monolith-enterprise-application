@@ -92,7 +92,12 @@ Liquibase `update` is also bound to the `process-resources` phase, so `package` 
 
 The Docker setup above needs no script. For an existing server, run `init-db.sql` as an administrator:
 
+This script requires MySQL 5.7.6+ or MariaDB 10.2+. Re-running it resets both accounts to the supplied passwords,
+including replacing the old script's fixed `username` password. Enable `sql_log_off` before setting passwords to keep
+them out of the general query log:
+
 ```sql
+SET SESSION sql_log_off = ON;
 SET @app_password = '<app password>', @migration_password = '<migration password>';
 SOURCE src/main/resources/db/scripts/init-db.sql
 ```
@@ -105,7 +110,9 @@ connections. Run migrations as the migration account:
 mvn liquibase:update -Dliquibase.username=snowman_migrator -Dliquibase.password='<migration password>'
 ```
 
-The application password must match `jdbc.password` in `application.properties` and the password in `AbstractJDBCDao`.
+The application password must match `jdbc.password` in `application.properties`, `password` in
+`db/liquibase.properties` (used by the Liquibase step bound to `process-resources` in normal builds), and the
+password in `AbstractJDBCDao`.
 
 If an older version of this script ran, check for its password-less, globally privileged account:
 
