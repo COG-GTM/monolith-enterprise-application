@@ -59,6 +59,10 @@ See the [container runbook](docs/migration/ab-659-container-build.md) for requir
 release and startup procedures, and the distinction between local and GCP checks.
 See the [epic verification record](docs/migration/ab-657-epic-verification.md)
 for the combined integration-branch results and outstanding release gates.
+Maven's MockMvc integration tests exercise the REST JSON contracts, access filter,
+Actuator probes and generated OpenAPI documents without external services. The
+container smoke test separately exercises the packaged application, MySQL,
+ActiveMQ, Quartz and SIGTERM shutdown.
 The disposable smoke harness uses a test-only identity verifier that is not
 included in the image. For a normal server run, configure
 `SNOWMAN_TOKEN_AUDIENCE`, `SNOWMAN_OPERATOR_SUBJECTS`, and
