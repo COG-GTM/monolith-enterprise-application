@@ -204,7 +204,9 @@ public final class SnowmanAccessFilter implements Filter {
 
     private static String action(HttpServletRequest request) {
         String path = request.getRequestURI();
-        if ("GET".equals(request.getMethod()) && ("/health".equals(path) || "/app/info".equals(path))) {
+        if ("GET".equals(request.getMethod()) && ("/health".equals(path) || "/app/info".equals(path)
+            || "/actuator/health".equals(path) || "/actuator/health/liveness".equals(path)
+            || "/actuator/health/readiness".equals(path))) {
             return "read_status";
         }
         if (path.startsWith("/user/") || "/user".equals(path)) {

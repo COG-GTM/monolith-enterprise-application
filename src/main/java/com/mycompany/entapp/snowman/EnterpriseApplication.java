@@ -28,6 +28,7 @@ import org.springframework.boot.web.server.GracefulShutdownCallback;
 import org.springframework.boot.web.server.GracefulShutdownResult;
 import org.springframework.boot.web.server.WebServerFactoryCustomizer;
 import org.springframework.boot.web.servlet.FilterRegistrationBean;
+import org.springframework.context.ConfigurableApplicationContext;
 import org.springframework.context.annotation.Bean;
 import org.springframework.core.Ordered;
 import org.springframework.core.env.MapPropertySource;
@@ -62,17 +63,24 @@ public class EnterpriseApplication {
     }
 
     static void serve(RuntimeSettings settings, Filter accessFilter) {
-        var application = new SpringApplication(SnowmanConfiguration.class, WebBootstrap.class);
+        var application = webApplication(settings.port(), accessFilter, SnowmanConfiguration.class);
+        application.addInitializers(settings::configure);
+        var webBootstrap = application.run().getBean(WebBootstrap.class);
+        SpringApplication.getShutdownHandlers().add(webBootstrap::reportShutdown);
+    }
+
+    static SpringApplication webApplication(int port, Filter accessFilter, Class<?> mvcConfiguration) {
+        var application = new SpringApplication(mvcConfiguration, WebBootstrap.class, OperationalEndpoints.class);
         application.setBannerMode(Banner.Mode.OFF);
-        application.addInitializers(context -> {
-            settings.configure(context);
+        application.addInitializers((ConfigurableApplicationContext context) -> {
             context.getEnvironment().getPropertySources().addFirst(new MapPropertySource("snowmanWebRuntime", Map.of(
                     "server.address", "0.0.0.0",
-                    "server.port", settings.port(),
+                    "server.port", port,
                     "server.shutdown", "graceful",
                     "spring.lifecycle.timeout-per-shutdown-phase", "7500ms",
                     "spring.mvc.servlet.load-on-startup", 1
             )));
+            OperationalEndpoints.configure(context.getEnvironment(), port);
             var registration = new FilterRegistrationBean<>(accessFilter);
             registration.setName("snowmanAccessFilter");
             registration.setUrlPatterns(List.of("/*"));
@@ -81,8 +89,7 @@ public class EnterpriseApplication {
             context.addBeanFactoryPostProcessor(factory ->
                     factory.registerSingleton("snowmanAccessFilterRegistration", registration));
         });
-        var webBootstrap = application.run().getBean(WebBootstrap.class);
-        SpringApplication.getShutdownHandlers().add(webBootstrap::reportShutdown);
+        return application;
     }
 
     @ImportAutoConfiguration({ServletWebServerFactoryAutoConfiguration.class, DispatcherServletAutoConfiguration.class,

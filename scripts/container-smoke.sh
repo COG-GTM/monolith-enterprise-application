@@ -208,6 +208,11 @@ retry 45 probe_denied
 echo 'Packaged startup: unauthenticated health returns 401 with no verifier bypass'
 [[ "$(curl -sS -H 'Accept: application/json' -w ' %{http_code}' "$base/health")" == '{"status":401,"message":"Request failed"} 401' ]]
 echo 'Packaged errors: legacy redacted JSON for authentication denial'
+for probe in health health/liveness health/readiness; do
+    [[ "$(curl -sS --max-time 5 -o /dev/null -w '%{http_code}' "$base/actuator/$probe")" == 401 ]]
+done
+[[ "$(curl -sS --max-time 5 -o /dev/null -w '%{http_code}' "$base/v3/api-docs")" == 401 ]]
+echo 'Packaged Actuator and OpenAPI: unauthenticated requests are denied'
 echo 'Port precedence: PORT=8085 overrides -Dport=8086'
 require_exit 1 timeout 30s docker run --name "$occupied" --network "container:$app" \
     "${env_args[@]}" -e PORT=8085 "$image"
@@ -231,7 +236,19 @@ admin_header='Authorization: Bearer local.synthetic.admin'
 run_app 8085 fixture -e PORT=8085
 retry 45 probe_up
 echo 'Authenticated readiness: GET /health on PORT=8085 returns 200 {"status":"UP"}'
+for probe in health health/liveness health/readiness; do
+    curl -fsS --max-time 5 -H "$operator_header" "$base/actuator/$probe" |
+        jq -e '.status == "UP" and (has("components") or has("details") | not)' >/dev/null
+done
+echo 'Actuator: aggregate health, liveness and readiness are UP without component details'
+[[ "$(curl -sS --max-time 5 -H "$operator_header" -o /dev/null -w '%{http_code}' "$base/v3/api-docs")" == 403 ]]
+curl -fsS --max-time 10 -H "$admin_header" "$base/v3/api-docs" |
+    jq -e '(.openapi | startswith("3.")) and .paths["/health"].get and .paths["/app/info"].get
+        and .paths["/employee/{employeeId}"].get and (.paths | has("/actuator/health") | not)
+        and (.components.schemas.ProjectResource.properties.dateStarted | .type == "integer" and .format == "int64")' >/dev/null
+echo 'OpenAPI 3: administrator receives spec with existing REST paths; operator is denied'
 [[ "$(curl -fsS -H "$operator_header" "$base/app/info" | jq -r .version)" == 1.0.0 ]]
+[[ "$(curl -sS -H "$operator_header" -H 'Accept: application/yaml' -o /dev/null -w '%{http_code}' "$base/app/info")" == 406 ]]
 [[ "$(curl -fsS -H "$admin_header" "$base/app/info/" | jq -cS .)" == '{"id":1,"version":"1.0.0"}' ]]
 [[ "$(curl -sS -H "$operator_header" -o /dev/null -w '%{http_code}' "$base/app/info/")" == 403 ]]
 echo 'Spring MVC: legacy trailing-slash route preserves its JSON and authorization'
@@ -365,4 +382,7 @@ echo 'Quartz enabled: observed two reporting job intervals of 4–6 seconds'
 docker stop "$db" >/dev/null
 [[ "$(curl -sS --max-time 5 -H "$operator_header" -w ' %{http_code}' "$base/health")" == '{"status":"DOWN"} 503' ]]
 echo 'SQL outage: GET /health returns 503 {"status":"DOWN"}'
+[[ "$(curl -sS --max-time 5 -H "$operator_header" -w ' %{http_code}' "$base/actuator/health/readiness")" == '{"status":"DOWN"} 503' ]]
+[[ "$(curl -sS --max-time 5 -H "$operator_header" -w ' %{http_code}' "$base/actuator/health/liveness")" == '{"status":"UP"} 200' ]]
+echo 'SQL outage: Actuator readiness is DOWN (503), while liveness is UP (200)'
 stop_app
