@@ -12,9 +12,11 @@ import com.mycompany.entapp.snowman.infrastructure.rest.resources.ProjectResourc
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestMethod;
 import org.springframework.web.bind.annotation.RestController;
 
 import javax.validation.Valid;
@@ -28,26 +30,26 @@ public class ProjectRestEndpoint {
     @Autowired
     private ProjectService projectService;
 
-    @RequestMapping("/{projectId}")
+    @RequestMapping(value = "/{projectId}", method = RequestMethod.GET, produces = MediaType.APPLICATION_JSON_VALUE)
     public ResponseEntity<ProjectResource> getProject(@PathVariable Integer projectId) {
         Project project = projectService.getProject(projectId);
         ProjectResource projectResource = ProjectResourceMapper.mapToProjectResource(project);
         return ResponseEntity.ok(projectResource);
     }
 
-    @RequestMapping("/create")
+    @RequestMapping(value = "/create", method = RequestMethod.POST)
     public ResponseEntity<?> createProject(@Valid ProjectResource projectResource) {
         Project project = ProjectResourceMapper.mapToProject(projectResource);
         projectService.createProject(project);
         return ResponseEntity.ok().build();
     }
 
-    @RequestMapping("/{projectId}/delete")
+    @RequestMapping(value = "/{projectId}/delete", method = RequestMethod.DELETE)
     public void deleteProject(@PathVariable Integer projectId) {
         projectService.deleteProject(projectId);
     }
 
-    @RequestMapping("/update}")
+    @RequestMapping(value = "/update", method = RequestMethod.POST)
     public ResponseEntity<?> updateProject(ProjectResource projectResource) {
         Project project = ProjectResourceMapper.mapToProject(projectResource);
         projectService.updateProject(project);

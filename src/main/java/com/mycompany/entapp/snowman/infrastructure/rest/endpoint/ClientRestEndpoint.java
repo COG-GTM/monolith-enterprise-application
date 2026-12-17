@@ -11,6 +11,7 @@ import com.mycompany.entapp.snowman.infrastructure.rest.resources.ClientResource
 import com.mycompany.entapp.snowman.domain.model.Client;
 import com.mycompany.entapp.snowman.domain.service.ClientService;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -25,7 +26,7 @@ public class ClientRestEndpoint {
     @Autowired
     private ClientService clientService;
 
-    @RequestMapping(value = "/{clientId}", method = RequestMethod.GET)
+    @RequestMapping(value = "/{clientId}", method = RequestMethod.GET, produces = MediaType.APPLICATION_JSON_VALUE)
     public ResponseEntity<ClientResource> getClientInfo(@PathVariable("clientId") Integer clientId) {
         Client client = clientService.getClient(clientId);
         ClientResource clientResource = ClientResourceMapper.mapToClientResource(client);
