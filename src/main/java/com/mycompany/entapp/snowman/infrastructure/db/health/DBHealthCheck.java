@@ -22,37 +22,43 @@ public class DBHealthCheck extends AbstractJDBCDao {
 
     private static final String SELECT_MIN_1_FROM_APP_INFO = "SELECT min(1) from app_info";
 
-    public boolean getDBStatus() {
-        Statement stmt = null;
-        Connection connection = null;
+    private long healthCacheTtlMillis = 5000L;
+    private long lastHealthCheckTimestamp;
+    private boolean lastHealthCheckResult;
+    private boolean hasCachedHealthCheckResult;
 
-        try {
-            setupDBDriver();
-            connection = getConnection();
-            stmt = connection.createStatement();
-            ResultSet rs = stmt.executeQuery(SELECT_MIN_1_FROM_APP_INFO);
+    public synchronized void setHealthCacheTtlMillis(long healthCacheTtlMillis) {
+        this.healthCacheTtlMillis = healthCacheTtlMillis;
+    }
 
-            if (rs.first()) {
-                return true;
-            }
+    synchronized long currentTimeMillis() {
+        return System.currentTimeMillis();
+    }
 
-        } catch (SQLException e) {
-            LOG.error("{}", e);
-        } finally {
-            try {
-                if (connection != null) {
-                    connection.close();
-                }
-
-                if (stmt != null) {
-                    stmt.close();
-                }
-
-            } catch (SQLException e) {
-                LOG.error("{}", e);
-            }
+    public synchronized boolean getDBStatus() {
+        long now = currentTimeMillis();
+        if (hasCachedHealthCheckResult
+                && healthCacheTtlMillis > 0
+                && now >= lastHealthCheckTimestamp
+                && now - lastHealthCheckTimestamp < healthCacheTtlMillis) {
+            return lastHealthCheckResult;
         }
 
-        return false;
+        boolean dbStatus = false;
+        try (Connection connection = getConnection();
+             Statement stmt = connection.createStatement();
+             ResultSet rs = stmt.executeQuery(SELECT_MIN_1_FROM_APP_INFO)) {
+            dbStatus = rs.next();
+        } catch (SQLException e) {
+            LOG.error("Failed to check database health", e);
+        } catch (RuntimeException e) {
+            LOG.error("Failed to check database health", e);
+        }
+
+        lastHealthCheckResult = dbStatus;
+        lastHealthCheckTimestamp = currentTimeMillis();
+        hasCachedHealthCheckResult = true;
+
+        return dbStatus;
     }
 }
