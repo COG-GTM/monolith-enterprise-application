@@ -224,9 +224,8 @@ docker logs "$app" 2>&1 | grep -Fq 'Retrieved client with id 1'
 [[ "$(docker logs "$app" 2>&1)" != *'Retrieved client:'* ]]
 echo 'Hibernate REST: client update succeeds and refreshes the cached read'
 
-for method in GET HEAD; do
-    [[ "$(curl -sS -X "$method" -H "$admin_header" -o /dev/null -w '%{http_code}' "$base/project/3/delete")" == 405 ]]
-done
+[[ "$(curl -sS -H "$admin_header" -o /dev/null -w '%{http_code}' "$base/project/3/delete")" == 405 ]]
+[[ "$(curl -sSI -H "$admin_header" -o /dev/null -w '%{http_code}' "$base/project/3/delete")" == 405 ]]
 [[ "$(db_query 'SELECT COUNT(*) FROM project WHERE id=3')" == 1 ]]
 echo 'Hibernate REST: project deletion rejects GET and HEAD without changing MySQL'
 
