@@ -45,7 +45,7 @@ public class ClientServiceImpl implements ClientService {
     public Client getClient(int clientId) {
         Client client = clientRepository.getClient(clientId);
 
-        LOG.info("Retrieved client: {}", client);
+        LOG.info("Retrieved client with id {}", clientId);
 
         if (client.getProjects().isEmpty()) {
             // call Client System REST endpoint to get its project data.
