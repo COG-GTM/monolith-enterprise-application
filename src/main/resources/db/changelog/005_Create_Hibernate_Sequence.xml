@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<databaseChangeLog
+    xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+    xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+    xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-3.0.xsd">
+
+    <changeSet id="1" author="snowman">
+        <preConditions onFail="MARK_RAN">
+            <not><tableExists tableName="hibernate_sequence"/></not>
+        </preConditions>
+        <comment>Id table for Hibernate 5 GenerationType.AUTO on MySQL</comment>
+        <createTable tableName="hibernate_sequence">
+            <column name="next_val" type="BIGINT"/>
+        </createTable>
+        <rollback/>
+    </changeSet>
+
+    <changeSet id="2" author="snowman">
+        <preConditions onFail="MARK_RAN">
+            <sqlCheck expectedResult="0">SELECT COUNT(*) FROM hibernate_sequence</sqlCheck>
+        </preConditions>
+        <comment>Start the id counter above every id already in use</comment>
+        <sql>
+            INSERT INTO hibernate_sequence (next_val)
+            SELECT GREATEST(1000,
+                (SELECT COALESCE(MAX(id), 0) + 1 FROM client),
+                (SELECT COALESCE(MAX(id), 0) + 1 FROM project),
+                (SELECT COALESCE(MAX(id), 0) + 1 FROM employee))
+        </sql>
+        <rollback/>
+    </changeSet>
+
+</databaseChangeLog>

@@ -105,8 +105,7 @@ java -Dport=9090 -jar target/Snowman.jar  # custom port
 
 Use `Snowman.jar`: `run.sh` launches the thin jar, which has no `Main-Class`.
 
-Known issue: with `hibernate.hbm2ddl.auto=validate`, startup currently fails with
-`Schema-validation: missing table [hibernate_sequence]` because the Liquibase changelog does not create that table.
+Run `mvn liquibase:update` first: Hibernate validates the schema at startup and needs the `hibernate_sequence` table that the Liquibase changelog creates.
 
 #### Test
 
@@ -114,7 +113,7 @@ Known issue: with `hibernate.hbm2ddl.auto=validate`, startup currently fails wit
 mvn test
 ```
 
-Some existing unit tests currently fail (4 failures and 9 errors out of 56 tests, e.g. in `ClientServiceImplUTest`).
+Some existing unit tests currently fail (e.g. in `ClientServiceImplUTest`).
 
 ### <a name="architecture"></a>Software Architecture
 
