@@ -12,7 +12,6 @@
     </bean>
     <bean id="cacheManager" class="org.springframework.cache.jcache.JCacheCacheManager">
         <property name="cacheManager" ref="jCacheManagerFactoryBean"/>
-        <property name="transactionAware" value="true"/>
     </bean>
 
 </beans>
