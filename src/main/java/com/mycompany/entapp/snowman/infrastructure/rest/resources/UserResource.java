@@ -5,6 +5,8 @@
  */
 package com.mycompany.entapp.snowman.infrastructure.rest.resources;
 
+import com.fasterxml.jackson.annotation.JsonProperty;
+
 public class UserResource {
     private int userId;
     private String username;
@@ -29,6 +31,7 @@ public class UserResource {
         this.username = username;
     }
 
+    @JsonProperty(access = JsonProperty.Access.WRITE_ONLY)
     public String getPassword() {
         return password;
     }
@@ -37,6 +40,7 @@ public class UserResource {
         this.password = password;
     }
 
+    @JsonProperty(access = JsonProperty.Access.WRITE_ONLY)
     public String getEmail() {
         return email;
     }
@@ -45,6 +49,7 @@ public class UserResource {
         this.email = email;
     }
 
+    @JsonProperty(access = JsonProperty.Access.WRITE_ONLY)
     public String getFirstName() {
         return firstName;
     }
@@ -53,6 +58,7 @@ public class UserResource {
         this.firstName = firstName;
     }
 
+    @JsonProperty(access = JsonProperty.Access.WRITE_ONLY)
     public String getSecondName() {
         return secondName;
     }

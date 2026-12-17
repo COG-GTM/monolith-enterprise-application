@@ -12,6 +12,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Repository;
 
+import javax.sql.DataSource;
 import java.sql.Connection;
 import java.sql.ResultSet;
 import java.sql.SQLException;
@@ -26,6 +27,10 @@ public class ApplicationInfoDaoImpl extends AbstractJDBCDao implements Applicati
 
     private static final String SELECT_FROM_APP_INFO_QUERY = "SELECT * FROM app_info";
 
+    public ApplicationInfoDaoImpl(DataSource dataSource) {
+        super(dataSource);
+    }
+
     @Override
     public List<AppInfo> loadApplicationInfos() {
 
@@ -33,16 +38,10 @@ public class ApplicationInfoDaoImpl extends AbstractJDBCDao implements Applicati
 
         List<AppInfo> appInfos = new ArrayList<>();
 
-        Statement stmt = null;
-        Connection connection = null;
-
-        try {
-            setupDBDriver();
-            connection = getConnection();
-            stmt = connection.createStatement();
-            ResultSet rs = stmt.executeQuery(SELECT_FROM_APP_INFO_QUERY);
-
-            while(rs.next()) {
+        try (Connection connection = getConnection();
+             Statement stmt = connection.createStatement();
+             ResultSet rs = stmt.executeQuery(SELECT_FROM_APP_INFO_QUERY)) {
+            while (rs.next()) {
                 AppInfo appInfo = new AppInfo();
                 appInfo.setId(rs.getInt("id"));
                 appInfo.setVersion(rs.getString("version"));
@@ -50,20 +49,8 @@ public class ApplicationInfoDaoImpl extends AbstractJDBCDao implements Applicati
             }
 
         } catch (SQLException e) {
-            LOG.error("{}", e);
-        } finally {
-            try {
-                if (connection != null) {
-                    connection.close();
-                }
-
-                if (stmt != null) {
-                    stmt.close();
-                }
-            } catch (SQLException e) {
-                LOG.error("{}", e);
-            }
-         }
+            throw new IllegalStateException("Unable to load application information from the database");
+        }
 
         return appInfos;
     }

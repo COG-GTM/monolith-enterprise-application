@@ -9,9 +9,9 @@ import com.mycompany.entapp.snowman.domain.EmployeeTestHelper;
 import com.mycompany.entapp.snowman.domain.model.Employee;
 import com.mycompany.entapp.snowman.domain.model.EmployeeRole;
 import com.mycompany.entapp.snowman.infrastructure.rest.resources.EmployeeResource;
-import org.junit.Test;
+import org.junit.jupiter.api.Test;
 
-import static org.junit.Assert.*;
+import static org.junit.jupiter.api.Assertions.*;
 
 public class EmployeeResourceMapperUTest {
 
@@ -22,9 +22,9 @@ public class EmployeeResourceMapperUTest {
         EmployeeResource actualEmployeeResource = EmployeeResourceMapper.mapEmployeeToEmployeeResource(employee);
 
         assertEquals(1, actualEmployeeResource.getEmployeeId());
-        assertEquals("firstName", actualEmployeeResource.getFirstName());
-        assertEquals("surName", actualEmployeeResource.getSecondName());
-        assertEquals("role", actualEmployeeResource.getRole());
+        assertEquals(employee.getFirstname(), actualEmployeeResource.getFirstName());
+        assertEquals(employee.getSurname(), actualEmployeeResource.getSecondName());
+        assertEquals(employee.getRole().getRole(), actualEmployeeResource.getRole());
     }
 
     @Test
@@ -45,7 +45,7 @@ public class EmployeeResourceMapperUTest {
         assertEquals("firstName", actualEmployee.getFirstname());
         assertEquals("surname", actualEmployee.getSurname());
         assertEquals(employeeRole, actualEmployee.getRole());
-        assertEquals(null, actualEmployee.getProjects());
+        assertTrue(actualEmployee.getProjects().isEmpty());
     }
 
 }

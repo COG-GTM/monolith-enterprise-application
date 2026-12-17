@@ -9,25 +9,26 @@ import com.mycompany.entapp.snowman.domain.model.Project;
 import com.mycompany.entapp.snowman.domain.service.ProjectService;
 import com.mycompany.entapp.snowman.infrastructure.rest.mappers.ProjectResourceMapper;
 import com.mycompany.entapp.snowman.infrastructure.rest.resources.ProjectResource;
-import org.joda.time.DateTime;
-import org.junit.Test;
-import org.junit.runner.RunWith;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.MockedStatic;
 import org.mockito.InjectMocks;
-import org.mockito.Matchers;
 import org.mockito.Mock;
 import org.mockito.Mockito;
-import org.powermock.api.mockito.PowerMockito;
-import org.powermock.core.classloader.annotations.PrepareForTest;
-import org.powermock.modules.junit4.PowerMockRunner;
+import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 
+import java.time.Instant;
+import java.util.Date;
 
-import static org.junit.Assert.*;
+import static org.junit.jupiter.api.Assertions.*;
 
-@RunWith(PowerMockRunner.class)
-@PrepareForTest(ProjectResourceMapper.class)
+@ExtendWith(MockitoExtension.class)
 public class ProjectRestEndpointUTest {
+
+    @Mock
+    private MockedStatic<ProjectResourceMapper> projectResourceMapper;
 
     @Mock
     private ProjectService projectService;
@@ -41,9 +42,11 @@ public class ProjectRestEndpointUTest {
         ProjectResource projectResource = new ProjectResource();
         projectResource.setProjectId(1);
         projectResource.setTitle("Title");
-        projectResource.setDateStarted(new DateTime(2018, 1,1, 12, 0, 0).toDate());
+        projectResource.setDateStarted(Date.from(Instant.parse("2018-01-01T12:00:00Z")));
 
-        Mockito.doNothing().when(projectService).createProject(Matchers.any(Project.class));
+        Project project = new Project();
+        projectResourceMapper.when(() -> ProjectResourceMapper.mapToProject(projectResource)).thenReturn(project);
+        Mockito.doNothing().when(projectService).createProject(project);
 
         ResponseEntity<?> response = classUnderTest.createProject(projectResource);
 
@@ -52,15 +55,13 @@ public class ProjectRestEndpointUTest {
 
     @Test
     public void testGetProject() {
-        PowerMockito.mockStatic(ProjectResourceMapper.class);
-
         Integer projectId = 1;
 
         Project project = new Project();
 
         ProjectResource expectedProjectResource = new ProjectResource();
 
-        PowerMockito.when(ProjectResourceMapper.mapToProjectResource(project)).thenReturn(expectedProjectResource);
+        projectResourceMapper.when(() -> ProjectResourceMapper.mapToProjectResource(project)).thenReturn(expectedProjectResource);
         Mockito.when(projectService.getProject(projectId)).thenReturn(project);
 
         ResponseEntity response = classUnderTest.getProject(projectId);
@@ -84,9 +85,11 @@ public class ProjectRestEndpointUTest {
         ProjectResource projectResource = new ProjectResource();
         projectResource.setProjectId(1);
         projectResource.setTitle("Title");
-        projectResource.setDateStarted(new DateTime(2018, 1,1, 12, 0, 0).toDate());
+        projectResource.setDateStarted(Date.from(Instant.parse("2018-01-01T12:00:00Z")));
 
-        Mockito.doNothing().when(projectService).createProject(Matchers.any(Project.class));
+        Project project = new Project();
+        projectResourceMapper.when(() -> ProjectResourceMapper.mapToProject(projectResource)).thenReturn(project);
+        Mockito.doNothing().when(projectService).updateProject(project);
 
         ResponseEntity<?> response = classUnderTest.updateProject(projectResource);
 

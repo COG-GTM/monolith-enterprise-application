@@ -10,19 +10,16 @@ import com.mycompany.entapp.snowman.infrastructure.db.dao.UserDao;
 import com.mycompany.entapp.snowman.domain.service.UserService;
 import com.mycompany.entapp.snowman.infrastructure.rest.mappers.UserResourceMapper;
 import com.mycompany.entapp.snowman.infrastructure.rest.resources.UserResource;
-import org.junit.Test;
-import org.junit.runner.RunWith;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.Mockito;
-import org.mockito.runners.MockitoJUnitRunner;
-import org.powermock.api.mockito.PowerMockito;
-import org.powermock.core.classloader.annotations.PrepareForTest;
-import org.powermock.modules.junit4.PowerMockRunner;
+import org.mockito.junit.jupiter.MockitoExtension;
 
-import static org.junit.Assert.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 
-@RunWith(MockitoJUnitRunner.class)
+@ExtendWith(MockitoExtension.class)
 public class UserServiceImplUTest {
 
     @Mock
@@ -62,7 +59,7 @@ public class UserServiceImplUTest {
 
         Mockito.doNothing().when(userDao).saveUser(user);
 
-        userService.createUser(user);
+        userService.updateUser(user);
 
         Mockito.verify(userDao, Mockito.times(1)).saveUser(user);
     }
@@ -76,7 +73,7 @@ public class UserServiceImplUTest {
 
         userService.deleteUser(userId);
 
-        Mockito.verify(userService, Mockito.times(1)).deleteUser(userId);
+        Mockito.verify(userDao, Mockito.times(1)).removeUser(userId);
     }
 
     private User getUser(int userId) {

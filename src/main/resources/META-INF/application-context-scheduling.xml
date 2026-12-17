@@ -22,6 +22,7 @@
     </bean>
 
     <bean class="org.springframework.scheduling.quartz.SchedulerFactoryBean">
+        <property name="autoStartup" value="${scheduler.enabled}"/>
         <property name="jobDetails">
             <list>
                 <ref bean="reportingSnapshotJob"/>

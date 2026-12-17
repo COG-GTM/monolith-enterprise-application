@@ -103,13 +103,6 @@ public class User {
 
     @Override
     public String toString() {
-        return new ToStringBuilder(this)
-            .append("userId", userId)
-            .append("username", username)
-            .append("password", password)
-            .append("email", email)
-            .append("firstname", firstname)
-            .append("lastname", lastname)
-            .toString();
+        return new ToStringBuilder(this).toString();
     }
 }

@@ -12,7 +12,6 @@ import com.mycompany.entapp.snowman.domain.model.Project;
 import com.mycompany.entapp.snowman.domain.model.User;
 import org.apache.commons.lang3.builder.EqualsBuilder;
 import org.apache.commons.lang3.builder.HashCodeBuilder;
-import org.apache.commons.lang3.builder.ToStringBuilder;
 
 import java.util.List;
 
@@ -95,14 +94,4 @@ public class ReportingData {
             .toHashCode();
     }
 
-    @Override
-    public String toString() {
-        return new ToStringBuilder(this)
-            .append("clients", clients)
-            .append("projects", projects)
-            .append("employees", employees)
-            .append("appInfo", appInfo)
-            .append("users", users)
-            .toString();
-    }
 }

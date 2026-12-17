@@ -7,12 +7,11 @@
 
     <cache:annotation-driven/>
 
-    <bean id="ehcacheManagerFactoryBean" class="org.springframework.cache.ehcache.EhCacheManagerFactoryBean">
-        <property name="configLocation" value="/WEB-INF/ehcache.xml"/>
-        <property name="shared" value="true"/>
-    </bean>
-    <bean id="cacheManager" class="org.springframework.cache.ehcache.EhCacheCacheManager">
-        <property name="cacheManager" ref="ehcacheManagerFactoryBean"/>
+    <bean id="cacheManager" class="org.springframework.cache.caffeine.CaffeineCacheManager">
+        <constructor-arg>
+            <list><value>clientFindCache</value></list>
+        </constructor-arg>
+        <property name="cacheSpecification" value="maximumSize=10000,expireAfterAccess=300s,expireAfterWrite=600s"/>
     </bean>
 
 </beans>

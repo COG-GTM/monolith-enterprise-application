@@ -8,16 +8,16 @@ package com.mycompany.entapp.snowman.domain.service.impl;
 import com.mycompany.entapp.snowman.domain.EmployeeTestHelper;
 import com.mycompany.entapp.snowman.domain.model.Employee;
 import com.mycompany.entapp.snowman.domain.repository.EmployeeRepository;
-import org.junit.Test;
-import org.junit.runner.RunWith;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.Mockito;
-import org.mockito.runners.MockitoJUnitRunner;
+import org.mockito.junit.jupiter.MockitoExtension;
 
-import static org.junit.Assert.*;
+import static org.junit.jupiter.api.Assertions.*;
 
-@RunWith(MockitoJUnitRunner.class)
+@ExtendWith(MockitoExtension.class)
 public class EmployeeServiceImplUTest {
 
     private static final int EMPLOYEE_ID = 3;
@@ -55,20 +55,22 @@ public class EmployeeServiceImplUTest {
     public void testUpdateEmployeeShouldUpdateEmployee() {
         Employee employee = EmployeeTestHelper.getEmployee();
 
-        Mockito.when(employeeRepository.findEmployee(EMPLOYEE_ID)).thenReturn(employee);
+        Mockito.when(employeeRepository.findEmployee(employee.getId())).thenReturn(employee);
         Mockito.doNothing().when(employeeRepository).saveEmployee(employee);
 
         classUnderTest.updateEmployee(employee);
 
-        Mockito.verify(employeeRepository, Mockito.times(1)).findEmployee(EMPLOYEE_ID);
+        Mockito.verify(employeeRepository, Mockito.times(1)).findEmployee(employee.getId());
         Mockito.verify(employeeRepository, Mockito.times(1)).saveEmployee(employee);
 
     }
 
-    @Test(expected = RuntimeException.class)
+    @Test
     public void testUpdateEmployeeShouldThrowExceptionWhenNoExistingEmployeeFound() {
+        Employee employee = new Employee();
+        employee.setId(EMPLOYEE_ID);
         Mockito.when(employeeRepository.findEmployee(EMPLOYEE_ID)).thenReturn(null);
-        classUnderTest.updateEmployee(new Employee());
+        assertThrows(RuntimeException.class, () -> classUnderTest.updateEmployee(employee));
     }
 
     @Test
@@ -87,7 +89,7 @@ public class EmployeeServiceImplUTest {
     @Test
     public void testDeleteEmployeeShouldThrowExceptionWhenNoExistingEmployeeFound() {
         Mockito.when(employeeRepository.findEmployee(EMPLOYEE_ID)).thenReturn(null);
-        classUnderTest.deleteEmployee(EMPLOYEE_ID);
+        assertThrows(RuntimeException.class, () -> classUnderTest.deleteEmployee(EMPLOYEE_ID));
     }
 
 }

@@ -10,22 +10,23 @@ import com.mycompany.entapp.snowman.domain.model.AppInfo;
 import com.mycompany.entapp.snowman.domain.service.ApplicationInfoService;
 import com.mycompany.entapp.snowman.infrastructure.rest.mappers.AppInfoResourceMapper;
 import com.mycompany.entapp.snowman.infrastructure.rest.resources.AppInfoResource;
-import org.junit.Test;
-import org.junit.runner.RunWith;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.MockedStatic;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.Mockito;
-import org.powermock.api.mockito.PowerMockito;
-import org.powermock.core.classloader.annotations.PrepareForTest;
-import org.powermock.modules.junit4.PowerMockRunner;
+import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 
-import static org.junit.Assert.*;
+import static org.junit.jupiter.api.Assertions.*;
 
-@RunWith(PowerMockRunner.class)
-@PrepareForTest({AppInfoResourceMapper.class})
+@ExtendWith(MockitoExtension.class)
 public class AppInfoRestEndpointUTest {
+
+    @Mock
+    private MockedStatic<AppInfoResourceMapper> appInfoResourceMapper;
 
     @Mock
     private ApplicationInfoService applicationInfoService;
@@ -35,8 +36,6 @@ public class AppInfoRestEndpointUTest {
 
     @Test
     public void testGetApplicationInformation() throws BusinessException {
-        PowerMockito.mockStatic(AppInfoResourceMapper.class);
-
         AppInfoResource appInfoResource = new AppInfoResource();
         appInfoResource.setId(1);
         appInfoResource.setVersion("1.0.0");
@@ -46,7 +45,7 @@ public class AppInfoRestEndpointUTest {
         appInfo.setVersion("1.0.0");
 
         Mockito.when(applicationInfoService.getAppInfo()).thenReturn(appInfo);
-        PowerMockito.when(AppInfoResourceMapper.mapAppInfoToResource(appInfo)).thenReturn(appInfoResource);
+        appInfoResourceMapper.when(() -> AppInfoResourceMapper.mapAppInfoToResource(appInfo)).thenReturn(appInfoResource);
 
         ResponseEntity<AppInfoResource> responseEntity = classUnderTest.getApplicationInformation();
 
@@ -55,11 +54,11 @@ public class AppInfoRestEndpointUTest {
 
     }
 
-    @Test(expected = RuntimeException.class)
+    @Test
     public void testGetApplicationInformation_throwsException() throws BusinessException {
         Mockito.doThrow(BusinessException.class).when(applicationInfoService).getAppInfo();
 
-        classUnderTest.getApplicationInformation();
+        assertThrows(RuntimeException.class, classUnderTest::getApplicationInformation);
     }
 
 }

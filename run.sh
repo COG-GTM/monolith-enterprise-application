@@ -1,3 +1,3 @@
 #!/bin/bash
 
-java -jar target/enterprise-application-1.0-SNAPSHOT.jar
+exec java -jar target/Snowman-jar-with-dependencies.jar "$@"
