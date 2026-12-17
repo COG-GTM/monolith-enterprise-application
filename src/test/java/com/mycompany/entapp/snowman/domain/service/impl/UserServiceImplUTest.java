@@ -10,16 +10,16 @@ import com.mycompany.entapp.snowman.infrastructure.db.dao.UserDao;
 import com.mycompany.entapp.snowman.domain.service.UserService;
 import com.mycompany.entapp.snowman.infrastructure.rest.mappers.UserResourceMapper;
 import com.mycompany.entapp.snowman.infrastructure.rest.resources.UserResource;
-import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.Test;
+import org.junit.runner.RunWith;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.Mockito;
-import org.mockito.junit.jupiter.MockitoExtension;
+import org.mockito.junit.MockitoJUnitRunner;
 
-import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.Assert.assertEquals;
 
-@ExtendWith(MockitoExtension.class)
+@RunWith(MockitoJUnitRunner.class)
 public class UserServiceImplUTest {
 
     @Mock

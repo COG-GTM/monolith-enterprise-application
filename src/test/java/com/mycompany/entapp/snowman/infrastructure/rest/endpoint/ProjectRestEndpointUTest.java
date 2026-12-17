@@ -9,22 +9,21 @@ import com.mycompany.entapp.snowman.domain.model.Project;
 import com.mycompany.entapp.snowman.domain.service.ProjectService;
 import com.mycompany.entapp.snowman.infrastructure.rest.mappers.ProjectResourceMapper;
 import com.mycompany.entapp.snowman.infrastructure.rest.resources.ProjectResource;
-import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.extension.ExtendWith;
+import org.joda.time.DateTime;
+import org.junit.Test;
+import org.junit.runner.RunWith;
 import org.mockito.MockedStatic;
+import org.mockito.junit.MockitoJUnitRunner;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.Mockito;
-import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 
-import java.time.Instant;
-import java.util.Date;
 
-import static org.junit.jupiter.api.Assertions.*;
+import static org.junit.Assert.*;
 
-@ExtendWith(MockitoExtension.class)
+@RunWith(MockitoJUnitRunner.class)
 public class ProjectRestEndpointUTest {
 
     @Mock
@@ -42,7 +41,7 @@ public class ProjectRestEndpointUTest {
         ProjectResource projectResource = new ProjectResource();
         projectResource.setProjectId(1);
         projectResource.setTitle("Title");
-        projectResource.setDateStarted(Date.from(Instant.parse("2018-01-01T12:00:00Z")));
+        projectResource.setDateStarted(new DateTime(2018, 1,1, 12, 0, 0).toDate());
 
         Project project = new Project();
         projectResourceMapper.when(() -> ProjectResourceMapper.mapToProject(projectResource)).thenReturn(project);
@@ -85,7 +84,7 @@ public class ProjectRestEndpointUTest {
         ProjectResource projectResource = new ProjectResource();
         projectResource.setProjectId(1);
         projectResource.setTitle("Title");
-        projectResource.setDateStarted(Date.from(Instant.parse("2018-01-01T12:00:00Z")));
+        projectResource.setDateStarted(new DateTime(2018, 1,1, 12, 0, 0).toDate());
 
         Project project = new Project();
         projectResourceMapper.when(() -> ProjectResourceMapper.mapToProject(projectResource)).thenReturn(project);

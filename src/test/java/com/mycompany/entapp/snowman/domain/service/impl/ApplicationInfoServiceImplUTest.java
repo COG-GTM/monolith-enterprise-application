@@ -8,20 +8,20 @@ package com.mycompany.entapp.snowman.domain.service.impl;
 import com.mycompany.entapp.snowman.domain.exception.BusinessException;
 import com.mycompany.entapp.snowman.domain.model.AppInfo;
 import com.mycompany.entapp.snowman.domain.repository.ApplicationInfoRepository;
-import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.Test;
+import org.junit.runner.RunWith;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.Mockito;
-import org.mockito.junit.jupiter.MockitoExtension;
+import org.mockito.junit.MockitoJUnitRunner;
 
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.Map;
 
-import static org.junit.jupiter.api.Assertions.*;
+import static org.junit.Assert.*;
 
-@ExtendWith(MockitoExtension.class)
+@RunWith(MockitoJUnitRunner.class)
 public class ApplicationInfoServiceImplUTest {
 
     @Mock
@@ -30,21 +30,21 @@ public class ApplicationInfoServiceImplUTest {
     @InjectMocks
     private ApplicationInfoServiceImpl classUnderTest = new ApplicationInfoServiceImpl();
 
-    @Test
+    @Test(expected = BusinessException.class)
     public void givenAppInfoMapIsNull_whenGetAppInfo_thenThrowBusinessException() throws BusinessException {
         Mockito.when(applicationInfoRepository.getAppInfoMap()).thenReturn(null);
 
-        assertThrows(BusinessException.class, classUnderTest::getAppInfo);
+        classUnderTest.getAppInfo();
     }
 
-    @Test
+    @Test(expected = BusinessException.class)
     public void givenAppInfoMapIsEmtpy_whenGetAppInfo_thenThrowBusinessException() throws BusinessException {
         Mockito.when(applicationInfoRepository.getAppInfoMap()).thenReturn(Collections.<Integer, AppInfo>emptyMap());
 
-        assertThrows(BusinessException.class, classUnderTest::getAppInfo);
+        classUnderTest.getAppInfo();
     }
 
-    @Test
+    @Test(expected = BusinessException.class)
     public void givenAppInfoMapSizeIsMoreThanOne_whenGetAppInfo_thenThrowBusinessException() throws BusinessException {
         Map<Integer, AppInfo> appInfoMap = new HashMap<>();
         appInfoMap.put(1, new AppInfo());
@@ -52,7 +52,7 @@ public class ApplicationInfoServiceImplUTest {
 
         Mockito.when(applicationInfoRepository.getAppInfoMap()).thenReturn(appInfoMap);
 
-        assertThrows(BusinessException.class, classUnderTest::getAppInfo);
+        classUnderTest.getAppInfo();
     }
 
     @Test

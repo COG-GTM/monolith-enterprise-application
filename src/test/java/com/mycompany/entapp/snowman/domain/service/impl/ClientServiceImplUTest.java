@@ -10,13 +10,13 @@ import com.mycompany.entapp.snowman.domain.model.Client;
 import com.mycompany.entapp.snowman.domain.model.Project;
 import com.mycompany.entapp.snowman.domain.repository.ClientRepository;
 import com.sun.net.httpserver.HttpServer;
-import org.junit.jupiter.api.Disabled;
-import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.Ignore;
+import org.junit.Test;
+import org.junit.runner.RunWith;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.Mockito;
-import org.mockito.junit.jupiter.MockitoExtension;
+import org.mockito.junit.MockitoJUnitRunner;
 import org.springframework.context.annotation.AnnotationConfigApplicationContext;
 import org.springframework.context.support.PropertySourcesPlaceholderConfigurer;
 import org.springframework.core.env.MapPropertySource;
@@ -28,10 +28,10 @@ import java.util.Collections;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicReference;
 
-import static org.junit.jupiter.api.Assertions.*;
+import static org.junit.Assert.*;
 import static org.mockito.Mockito.times;
 
-@ExtendWith(MockitoExtension.class)
+@RunWith(MockitoJUnitRunner.class)
 public class ClientServiceImplUTest {
 
     @Mock
@@ -91,7 +91,7 @@ public class ClientServiceImplUTest {
     }
 
     @Test
-    @Disabled("AB-658 baseline: ClientService dereferences a missing client before deciding to create it")
+    @Ignore("AB-658 baseline: ClientService dereferences a missing client before deciding to create it")
     public void testCreateClient() throws Exception {
         Client client = getClient();
 
@@ -103,12 +103,12 @@ public class ClientServiceImplUTest {
         Mockito.verify(clientRepository, times(1)).createClient(client);
     }
 
-    @Test
+    @Test(expected = SnowmanException.class)
     public void testCreateClientThrowsException() throws SnowmanException {
         Client client = getClient();
 
         Mockito.when(clientRepository.getClient(client.getId())).thenReturn(client);
-        assertThrows(SnowmanException.class, () -> classUnderTest.createClient(client));
+        classUnderTest.createClient(client);
     }
 
     @Test
@@ -135,14 +135,14 @@ public class ClientServiceImplUTest {
         Mockito.verify(clientRepository, times(1)).deleteClient(clientId);
     }
 
-    @Test
-    @Disabled("AB-658 baseline: ClientService dereferences a missing client before checking for deletion")
+    @Test(expected = SnowmanException.class)
+    @Ignore("AB-658 baseline: ClientService dereferences a missing client before checking for deletion")
     public void testDeleteClientThrowException_whenNothingToDelete() throws SnowmanException {
         int clientId = 1;
 
         Mockito.when(clientRepository.getClient(clientId)).thenReturn(null);
 
-        assertThrows(SnowmanException.class, () -> classUnderTest.deleteClient(clientId));
+        classUnderTest.deleteClient(clientId);
     }
 
     private Client getClient() {
