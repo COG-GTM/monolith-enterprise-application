@@ -21,7 +21,9 @@ import org.springframework.context.annotation.AnnotationConfigApplicationContext
 import org.springframework.context.support.PropertySourcesPlaceholderConfigurer;
 import org.springframework.core.env.MapPropertySource;
 import org.springframework.web.client.RestTemplate;
+import org.springframework.web.client.RestClientException;
 
+import java.io.ByteArrayInputStream;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.util.Collections;
@@ -88,6 +90,20 @@ public class ClientServiceImplUTest {
         } finally {
             server.stop(0);
         }
+    }
+
+    @Test
+    public void readsClientSystemResponseWithinLimit() throws Exception {
+        byte[] response = "{}".getBytes(StandardCharsets.UTF_8);
+        assertArrayEquals(response, ClientServiceImpl.readProjectsResponse(new ByteArrayInputStream(response)));
+    }
+
+    @Test
+    public void rejectsClientSystemResponseWithoutReadingPastLimit() {
+        var response = new ByteArrayInputStream(new byte[1024 * 1024 + 2]);
+
+        assertThrows(RestClientException.class, () -> ClientServiceImpl.readProjectsResponse(response));
+        assertEquals(1, response.available());
     }
 
     @Test

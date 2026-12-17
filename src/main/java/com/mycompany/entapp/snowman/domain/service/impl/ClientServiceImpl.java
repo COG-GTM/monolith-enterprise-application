@@ -19,10 +19,12 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.stereotype.Service;
+import org.springframework.web.client.RestClient;
 import org.springframework.web.client.RestClientException;
 import org.springframework.web.client.RestTemplate;
 
 import java.io.IOException;
+import java.io.InputStream;
 import java.net.URI;
 import java.util.HashSet;
 import java.util.Set;
@@ -33,6 +35,7 @@ public class ClientServiceImpl implements ClientService {
     private static final Logger LOG = LoggerFactory.getLogger(ClientServiceImpl.class);
 
     private static final int MAX_RETRIES = 3;
+    private static final int MAX_CLIENT_SYSTEM_RESPONSE_BYTES = 1024 * 1024;
     @Value("${client.system.url}")
     private String clientSystemUrl;
 
@@ -60,7 +63,8 @@ public class ClientServiceImpl implements ClientService {
     }
 
     private void loadProjects(Client client) {
-        ResponseEntity<String> response = makeRequest(client.getId());
+        RestClient clientSystem = RestClient.create(restTemplate);
+        ResponseEntity<byte[]> response = makeRequest(clientSystem, client.getId());
 
         int retryCount = 0;
         while (response.getStatusCode() != HttpStatus.OK) {
@@ -68,14 +72,14 @@ public class ClientServiceImpl implements ClientService {
                 break;
             }
 
-            response = makeRequest(client.getId());
+            response = makeRequest(clientSystem, client.getId());
             retryCount++;
         }
 
         processResponse(response.getBody(), client);
     }
 
-    private void processResponse(String body, Client client) {
+    private void processResponse(byte[] body, Client client) {
         ObjectMapper objectMapper = new ObjectMapper();
         try {
             JsonNode root = objectMapper.readTree(body);
@@ -87,9 +91,23 @@ public class ClientServiceImpl implements ClientService {
         }
     }
 
-    private ResponseEntity<String> makeRequest(int clientId) {
+    private ResponseEntity<byte[]> makeRequest(RestClient clientSystem, int clientId) {
         var uri = URI.create(URI.create(clientSystemUrl + "/client/" + clientId + "/projects").toASCIIString());
-        return restTemplate.getForEntity(uri, String.class);
+        return clientSystem.get().uri(uri).exchange((request, response) -> {
+            var status = response.getStatusCode();
+            if (status.isError()) {
+                throw new RestClientException("Client System HTTP status " + status.value());
+            }
+            return ResponseEntity.status(status).body(readProjectsResponse(response.getBody()));
+        });
+    }
+
+    static byte[] readProjectsResponse(InputStream body) throws IOException {
+        byte[] bytes = body.readNBytes(MAX_CLIENT_SYSTEM_RESPONSE_BYTES + 1);
+        if (bytes.length > MAX_CLIENT_SYSTEM_RESPONSE_BYTES) {
+            throw new RestClientException("Client System response exceeds the size limit");
+        }
+        return bytes;
     }
 
     @Override
