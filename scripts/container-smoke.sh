@@ -104,7 +104,7 @@ reporting_cadence() {
 }
 
 stop_app() {
-    local elapsed start code
+    local expected_drain=${1:-completed} elapsed start code logs
     start=$(date +%s%N)
     docker stop -t 9 "$app" >/dev/null
     elapsed=$(( ($(date +%s%N) - start) / 1000000 ))
@@ -113,8 +113,15 @@ stop_app() {
         printf 'SIGTERM failed: exit %s in %s ms\n' "$code" "$elapsed" >&2
         return 1
     fi
-    [[ "$(docker logs "$app" 2>&1)" == *'Shutdown complete: Jetty stopped and Spring context closed'* ]]
-    printf 'SIGTERM: exit %s in %s ms\n' "$code" "$elapsed"
+    logs=$(docker logs "$app" 2>&1)
+    [[ "$logs" == *'Shutdown resources closed: Jetty and Spring context'* ]]
+    [[ "$logs" == *"Shutdown drain $expected_drain"* ]]
+    if [[ "$expected_drain" == completed ]]; then
+        [[ "$logs" != *'Shutdown drain timed out'* && "$logs" != *'Shutdown drain failed'* ]]
+    else
+        [[ "$logs" != *'Shutdown drain completed'* && "$logs" != *'Shutdown drain failed'* ]]
+    fi
+    printf 'SIGTERM: drain %s, exit %s in %s ms\n' "$expected_drain" "$code" "$elapsed"
     docker rm "$app" >/dev/null
 }
 
@@ -313,6 +320,16 @@ wait "$slow_pid"
 [[ "$( < "$slow_response")" == '{"status":"UP"} 200' ]]
 echo 'SIGTERM drain: rejected a new request on an existing keep-alive connection with HTTP 503'
 echo 'SIGTERM drain: in-flight authenticated request completed with HTTP 200'
+
+run_app 8085 fixture -e PORT=8085
+retry 45 probe_up
+curl --silent --max-time 12 -H 'Authorization: Bearer local.synthetic.stalled-operator' \
+    "$base/health" >/dev/null &
+stalled_pid=$!
+retry 5 in_flight
+kill -0 "$stalled_pid"
+stop_app 'timed out'
+wait "$stalled_pid" || true
 
 run_app 8090 fixture -e SNOWMAN_SCHEDULER_ENABLED=true
 retry 45 probe_up

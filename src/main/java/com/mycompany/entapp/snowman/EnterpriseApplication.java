@@ -33,6 +33,8 @@ import org.springframework.core.env.MapPropertySource;
 
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 
 public class EnterpriseApplication {
 
@@ -65,7 +67,7 @@ public class EnterpriseApplication {
                     "server.address", "0.0.0.0",
                     "server.port", settings.port(),
                     "server.shutdown", "graceful",
-                    "spring.lifecycle.timeout-per-shutdown-phase", "7s",
+                    "spring.lifecycle.timeout-per-shutdown-phase", "7500ms",
                     "spring.mvc.servlet.load-on-startup", 1
             )));
             var registration = new FilterRegistrationBean<>(accessFilter);
@@ -78,7 +80,7 @@ public class EnterpriseApplication {
         });
         application.run();
         SpringApplication.getShutdownHandlers().add(
-                () -> System.out.println("Shutdown complete: Jetty stopped and Spring context closed"));
+                () -> System.out.println("Shutdown resources closed: Jetty and Spring context"));
     }
 
     @ImportAutoConfiguration({ServletWebServerFactoryAutoConfiguration.class, DispatcherServletAutoConfiguration.class,
@@ -96,8 +98,16 @@ public class EnterpriseApplication {
                         public void shutDownGracefully(GracefulShutdownCallback callback) {
                             var drain = graceful.shutdown();
                             System.out.println("Shutdown drain started");
-                            drain.whenComplete((ignored, failure) -> callback.shutdownComplete(failure == null
-                                    ? GracefulShutdownResult.IDLE : GracefulShutdownResult.REQUESTS_ACTIVE));
+                            drain.copy().orTimeout(7, TimeUnit.SECONDS).whenComplete((ignored, failure) -> {
+                                if (failure == null) {
+                                    System.out.println("Shutdown drain completed");
+                                    callback.shutdownComplete(GracefulShutdownResult.IDLE);
+                                } else {
+                                    System.err.println(failure instanceof TimeoutException
+                                            ? "Shutdown drain timed out" : "Shutdown drain failed");
+                                    callback.shutdownComplete(GracefulShutdownResult.REQUESTS_ACTIVE);
+                                }
+                            });
                         }
                     };
                 }

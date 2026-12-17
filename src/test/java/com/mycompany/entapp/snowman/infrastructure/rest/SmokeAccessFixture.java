@@ -10,10 +10,10 @@ public final class SmokeAccessFixture {
     public static SnowmanAccessFilter filter() {
         return new SnowmanAccessFilter(token -> switch (token) {
             case "local.synthetic.operator" -> "1001";
-            case "local.synthetic.slow-operator" -> {
+            case "local.synthetic.slow-operator", "local.synthetic.stalled-operator" -> {
                 System.out.println("Smoke: in-flight request entered verifier");
                 try {
-                    Thread.sleep(3_000);
+                    Thread.sleep("local.synthetic.stalled-operator".equals(token) ? 20_000 : 4_000);
                 } catch (InterruptedException e) {
                     Thread.currentThread().interrupt();
                     throw new IOException(e);
