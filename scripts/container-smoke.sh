@@ -221,6 +221,12 @@ curl -fsS -H "$admin_header" -H 'Content-Type: application/json' \
 [[ "$(curl -fsS -H "$admin_header" "$base/client/1" | jq -r .clientName)" == 'updated client' ]]
 echo 'Hibernate REST: client update succeeds and refreshes the cached read'
 
+for method in GET HEAD; do
+    [[ "$(curl -sS -X "$method" -H "$admin_header" -o /dev/null -w '%{http_code}' "$base/project/3/delete")" == 405 ]]
+done
+[[ "$(db_query 'SELECT COUNT(*) FROM project WHERE id=3')" == 1 ]]
+echo 'Hibernate REST: project deletion rejects GET and HEAD without changing MySQL'
+
 timeout 35s docker run --rm --network "$network" "${env_args[@]}" \
     -v "$PWD/target/test-classes:/checks:ro" --entrypoint java "$image" \
     -cp /app/snowman.jar:/checks com.mycompany.entapp.snowman.ContainerDependencyProbe
