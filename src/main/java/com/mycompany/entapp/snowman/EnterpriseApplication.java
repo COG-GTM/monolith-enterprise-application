@@ -12,6 +12,7 @@ import jakarta.servlet.DispatcherType;
 import jakarta.servlet.Filter;
 import org.eclipse.jetty.ee10.webapp.AbstractConfiguration;
 import org.eclipse.jetty.ee10.webapp.WebAppContext;
+import org.eclipse.jetty.util.thread.QueuedThreadPool;
 import org.springframework.boot.Banner;
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.autoconfigure.ImportAutoConfiguration;
@@ -59,7 +60,7 @@ public class EnterpriseApplication {
                     "server.address", "0.0.0.0",
                     "server.port", settings.port(),
                     "server.shutdown", "graceful",
-                    "spring.lifecycle.timeout-per-shutdown-phase", "8s",
+                    "spring.lifecycle.timeout-per-shutdown-phase", "7s",
                     "spring.mvc.servlet.load-on-startup", 1
             )));
             var registration = new FilterRegistrationBean<>(accessFilter);
@@ -81,7 +82,12 @@ public class EnterpriseApplication {
         @Bean
         WebServerFactoryCustomizer<JettyServletWebServerFactory> snowmanJettyErrors() {
             return factory -> {
-                factory.addServerCustomizers(server -> server.setErrorHandler(new SnowmanErrorHandler()));
+                factory.addServerCustomizers(server -> {
+                    server.setErrorHandler(new SnowmanErrorHandler());
+                    if (server.getThreadPool() instanceof QueuedThreadPool workers) {
+                        workers.setStopTimeout(1_000);
+                    }
+                });
                 factory.addConfigurations(new AbstractConfiguration(new AbstractConfiguration.Builder()) {
                     @Override
                     public void configure(WebAppContext context) {
