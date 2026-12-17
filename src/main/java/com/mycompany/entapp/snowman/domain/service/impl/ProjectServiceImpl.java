@@ -10,6 +10,7 @@ import com.mycompany.entapp.snowman.domain.repository.ProjectRepository;
 import com.mycompany.entapp.snowman.domain.service.ProjectService;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 @Service
@@ -39,7 +40,9 @@ public class ProjectServiceImpl implements ProjectService {
         projectRepository.saveProject(project);
     }
 
+    // Out of scope until the auth decision: the delete route also answers GET, so it stays non-transactional as on master.
     @Override
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
     public void deleteProject(int projectId) {
         Project existingProject = getProject(projectId);
         if (existingProject == null) {
