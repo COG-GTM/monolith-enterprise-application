@@ -115,6 +115,15 @@ public class EnterpriseApplication {
                                 }
                             });
                         }
+
+                        @Override
+                        public void stop() {
+                            try {
+                                super.stop();
+                            } finally {
+                                destroy();
+                            }
+                        }
                     };
                 }
             };
