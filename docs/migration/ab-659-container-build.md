@@ -15,8 +15,8 @@ docker buildx build --builder snowman-builder --provenance=false --output=type=d
 bash scripts/container-smoke.sh snowman:local
 ```
 
-Maven creates the executable Spring Boot JAR at `target/Snowman.jar` without a database
-or broker. Build the image from that JAR, not from the thin `target/Snowman.jar.original`. The Docker build
+Maven runs the MockMvc integration tests and creates the executable Spring Boot
+JAR at `target/Snowman.jar` without a database or broker. The Docker build
 copies only the packaged JAR into a digest-pinned Temurin Java 21 image; it does not run
 a build or migration. The Docker user is numeric UID/GID 10001. The BuildKit
 exporter uses the same containerized builder driver as CI and rewrites image timestamps using the same instant as Maven's
@@ -87,11 +87,12 @@ smoke test uses MySQL's default case-sensitive names and exercises the ADR 0001
 alternative to setting `lower_case_table_names=1`.
 Missing or malformed required settings produce exit 2 before binding, with the
 setting name rather than its value. Runtime only validates the Hibernate schema.
-Use a platform TCP startup probe and authenticated `GET /health` for readiness.
-The endpoint checks SQL and returns
-`200 {"status":"UP"}` or `503 {"status":"DOWN"}`, without connection or error
-details. This is **not** a general downstream check or a recommendation to
-restart the API on SQL outages. On SIGTERM, Jetty stops accepting new connections
+Use a platform TCP startup probe and authenticated `GET /actuator/health/readiness`
+to check whether the app accepts traffic and can query MySQL. The probe returns
+200/UP, 503/OUT_OF_SERVICE when refusing traffic, or 503/DOWN when SQL fails,
+without connection or error details. The existing `GET /health` checks SQL only.
+Use authenticated `GET /actuator/health/liveness` for liveness; a SQL outage is
+not a reason to restart the API. On SIGTERM, Boot's embedded Jetty stops accepting new connections
 and drains in-flight requests for up to 7 seconds. It then stops its workers
 before Spring closes the application context. Allow 10 seconds for termination.
 
@@ -175,8 +176,9 @@ credential-bearing checkout after the operation.
    `SNOWMAN_SCHEDULER_ENABLED=false` and the AB-660 audience and caller roles.
    Configure a TCP startup probe on that port (e.g. one-second timeout,
    five-second period and twelve failures maximum). Deploy the candidate
-   with no traffic and keep it off normal service traffic until startup and
-   health pass. On the dedicated staging service, assign a revision tag
+   with no traffic and keep it off normal service traffic until the TCP startup
+   probe and authenticated Actuator readiness check pass. On the dedicated
+   staging service, assign a revision tag
    (`--set-tags` replaces existing tags; preserve any other required tags):
 
    ```bash
@@ -193,11 +195,12 @@ credential-bearing checkout after the operation.
    both AB-660 tokens: use `$service_url` as the Cloud Run IAM token audience
    and `SNOWMAN_TOKEN_AUDIENCE` as the application token audience. Send
    `X-Serverless-Authorization: Bearer <IAM token>` and
-   `Authorization: Bearer <app token>` to `GET "$candidate_url/health"`.
+   `Authorization: Bearer <app token>` to
+   `GET "$candidate_url/actuator/health/readiness"`.
    Require HTTP 200 and `{"status":"UP"}`; record status and body only. Do
    not probe the untagged service URL, which can still route to the old revision.
 3. In a disposable staging revision, repeat with invalid SQL configuration and
-   verify the platform never marks it ready. Keep liveness independent of SQL
+   verify the readiness check never passes. Keep liveness independent of SQL
    availability. Roll back to the last approved digest and observe the outgoing
    revision's stop behavior in platform logs. Capture timings and failed requests;
    no production cutover is in scope.

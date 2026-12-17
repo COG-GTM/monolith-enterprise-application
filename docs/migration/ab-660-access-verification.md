@@ -72,11 +72,10 @@ exception values. The existing reporting provider is a stub and logs
   prefer approved Cloud SQL IAM DB authentication when supported by all clients,
   otherwise use independently rotated credentials from Secret Manager.
   Keep JDBC and migration credentials out of build arguments, images, checked-in
-  config, logs, shell history and evidence. Verify TLS and encryption at rest
-  with the platform owner. The legacy JDBC and Maven local defaults are demo
-  values and **not deployable settings**. Moving raw JDBC and all DB entrypoints
-  off these defaults, injecting secrets and restricting DB permissions are
-  shared-deployment gates with the AB-657 runtime/data workstreams.
+  config, logs, shell history and evidence. Set `JDBC_URL`, `JDBC_USERNAME`
+  and `JDBC_PASSWORD` explicitly for both API startup and the separate
+  migration command; neither uses legacy local defaults. Verify TLS,
+  encryption at rest and least-privilege DB grants with the platform owner.
 - The legacy nullable `user.password` column is short and not a password store
   suitable for real users. Leave it null, never import passwords, and use IAM
   for pilot authentication. Any future local authentication requires a separate
@@ -107,7 +106,7 @@ After ARB and platform configuration, from an approved internal runner:
    accounts. The non-invoker must have no inherited `run.routes.invoke`;
    the unassigned account needs a temporary service invoker binding but no
    application role. Repeat an authenticated probe from outside an approved
-   network; it must not reach Jetty. Check for the absence of an app audit event.
+   network; it must not reach Snowman. Check for the absence of an app audit event.
 2. Apply the shared schema with the separate migration runner; validate zero
    demo users/employees/clients/projects and no demo changesets. With the
    authorized DB fixture operator insert a unique numeric id, pseudonymous

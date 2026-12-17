@@ -30,6 +30,8 @@ import org.springframework.boot.web.server.WebServerFactoryCustomizer;
 import org.springframework.boot.web.servlet.FilterRegistrationBean;
 import org.springframework.context.ConfigurableApplicationContext;
 import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.ComponentScan;
+import org.springframework.context.annotation.Import;
 import org.springframework.core.Ordered;
 import org.springframework.core.env.MapPropertySource;
 
@@ -63,7 +65,7 @@ public class EnterpriseApplication {
     }
 
     static void serve(RuntimeSettings settings, Filter accessFilter) {
-        var application = webApplication(settings.port(), accessFilter, SnowmanConfiguration.class);
+        var application = webApplication(settings.port(), accessFilter, ApplicationComponents.class);
         application.addInitializers(settings::configure);
         var webBootstrap = application.run().getBean(WebBootstrap.class);
         SpringApplication.getShutdownHandlers().add(webBootstrap::reportShutdown);
@@ -90,6 +92,11 @@ public class EnterpriseApplication {
                     factory.registerSingleton("snowmanAccessFilterRegistration", registration));
         });
         return application;
+    }
+
+    @ComponentScan(basePackageClasses = EnterpriseApplication.class)
+    @Import(SnowmanConfiguration.class)
+    static class ApplicationComponents {
     }
 
     @ImportAutoConfiguration({ServletWebServerFactoryAutoConfiguration.class, DispatcherServletAutoConfiguration.class,
