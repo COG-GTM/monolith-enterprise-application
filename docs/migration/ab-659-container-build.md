@@ -15,7 +15,7 @@ docker buildx build --builder snowman-builder --provenance=false --output=type=d
 bash scripts/container-smoke.sh snowman:local
 ```
 
-Maven creates the runnable `target/Snowman-jar-with-dependencies.jar` without a database
+Maven creates the runnable `target/Snowman.jar` without a database
 or broker. Do not build the image from the thin `target/Snowman.jar`. The Docker build
 copies only the packaged JAR into a digest-pinned Temurin Java 21 image; it does not run
 a build or migration. The Docker user is numeric UID/GID 10001. The BuildKit

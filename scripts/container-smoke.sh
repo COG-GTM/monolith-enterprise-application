@@ -12,6 +12,7 @@ mq="$prefix-mq"
 app="$prefix-app"
 unmigrated="$prefix-unmigrated"
 occupied="$prefix-occupied"
+client_stub="$prefix-client-system"
 slow_response=
 password="smoke-$(openssl rand -hex 12)"'${x}'
 env_args=(
@@ -21,16 +22,19 @@ env_args=(
     -e CLIENT_SYSTEM_URL=http://client-system:8080/client-system
     -e SNOWMAN_SCHEDULER_ENABLED=false
 )
+probe_launcher=(-Dloader.path=/checks -Dloader.main=com.mycompany.entapp.snowman.ContainerDependencyProbe
+    -cp /app/snowman.jar org.springframework.boot.loader.launch.PropertiesLauncher)
 
 cleanup() {
     local status=$?
     if (( status != 0 )); then
         docker logs --tail 70 "$app" >&2 || true
         docker logs --tail 30 "$unmigrated" >&2 || true
-        docker logs --tail 30 "$occupied" >&2 || true
+        docker logs --tail 70 "$occupied" >&2 || true
+        docker logs --tail 20 "$client_stub" >&2 || true
     fi
     docker unpause "$db" >/dev/null 2>&1 || true
-    for container in "$occupied" "$app" "$unmigrated" "$mq" "$db"; do
+    for container in "$client_stub" "$occupied" "$app" "$unmigrated" "$mq" "$db"; do
         docker rm -fv "$container" >/dev/null 2>&1 || true
     done
     docker network rm "$network" >/dev/null 2>&1 || true
@@ -74,7 +78,7 @@ run_app() {
     local launcher=() args=()
     if [[ "$mode" == fixture ]]; then
         launcher=(-v "$PWD/target/test-classes:/checks:ro" --entrypoint java)
-        args=(-cp /app/snowman.jar:/checks com.mycompany.entapp.snowman.ContainerDependencyProbe serve)
+        args=("${probe_launcher[@]}" serve)
     fi
     docker run -d --name "$app" --network "$network" -p "127.0.0.1::$port" \
         "${env_args[@]}" "$@" "${launcher[@]}" "$image" "${args[@]}" >/dev/null
@@ -109,7 +113,7 @@ stop_app() {
         printf 'SIGTERM failed: exit %s in %s ms\n' "$code" "$elapsed" >&2
         return 1
     fi
-    docker logs "$app" 2>&1 | grep -F 'Shutdown complete: Jetty stopped and Spring context closed'
+    [[ "$(docker logs "$app" 2>&1)" == *'Shutdown complete: Jetty stopped and Spring context closed'* ]]
     printf 'SIGTERM: exit %s in %s ms\n' "$code" "$elapsed"
     docker rm "$app" >/dev/null
 }
@@ -126,6 +130,7 @@ for invalid_jdbc_url in 'jdbc:mysql:invalid' 'jdbc:mysql://db/snowman?x=%zz'; do
     printf 'Invalid JDBC URL (exit 2): %s\n' "$output"
 done
 [[ "$(docker run --rm --entrypoint id "$image" -u)" == 10001 ]]
+[[ "$(docker run --rm --entrypoint id "$image" -g)" == 10001 ]]
 docker image inspect -f 'Image: {{.Size}} bytes; user {{.Config.User}}' "$image"
 docker run --rm --entrypoint java "$image" -version
 
@@ -177,16 +182,19 @@ legacy_upgrade=$(timeout 60s docker run --rm --network "$network" "${env_args[@]
 [[ "$(db_query "SELECT COUNT(*) FROM DATABASECHANGELOG WHERE MD5SUM LIKE '9:%'")" == 10 ]]
 echo 'Liquibase legacy history: 10 v7 checksums upgraded to v9; no changesets rerun'
 
-run_app 8085 packaged -e PORT=8085
+run_app 8085 packaged -e PORT=8085 -e JAVA_TOOL_OPTIONS=-Dport=8086
 probe_denied() {
     [[ "$(curl -sS --max-time 4 -o /dev/null -w '%{http_code}' "$base/health")" == 401 ]]
 }
 retry 45 probe_denied
 echo 'Packaged startup: unauthenticated health returns 401 with no verifier bypass'
+[[ "$(curl -sS -H 'Accept: application/json' -w ' %{http_code}' "$base/health")" == '{"status":401,"message":"Request failed"} 401' ]]
+echo 'Packaged errors: legacy redacted JSON for authentication denial'
+echo 'Port precedence: PORT=8085 overrides -Dport=8086'
 require_exit 1 timeout 30s docker run --name "$occupied" --network "container:$app" \
     "${env_args[@]}" -e PORT=8085 "$image"
-[[ "$output" == *'BindException: Address already in use'* ]]
-[[ "$output" == *'Shutdown complete: Jetty stopped and Spring context closed'* ]]
+[[ "$output" == *'Port 8085 was already in use'* ]]
+[[ "$output" == *'Stopped oejs.Server@'* && "$output" == *'Closing JPA EntityManagerFactory'* ]]
 echo 'Occupied port: startup exited 1 after closing Jetty and Spring'
 docker rm "$occupied" >/dev/null
 sleep 12
@@ -194,6 +202,10 @@ probe_denied
 app_logs=$(docker logs "$app" 2>&1)
 [[ "$app_logs" != *'event=reporting_snapshot outcome='* ]]
 echo 'Quartz disabled: no reporting job log lines over 12 seconds'
+stop_app
+run_app 8086 packaged -e JAVA_TOOL_OPTIONS=-Dport=8086
+retry 45 probe_denied
+echo 'Packaged startup port: -Dport=8086 when PORT is unset'
 stop_app
 
 operator_header='Authorization: Bearer local.synthetic.operator'
@@ -249,13 +261,26 @@ curl -fsS -X DELETE -H "$admin_header" "$base/project/2/delete" >/dev/null
 [[ "$(curl -fsS -H "$admin_header" "$base/client/2" | jq -c .projects)" == '[]' ]]
 curl -fsS -H "$admin_header" -H 'Content-Type: application/json' \
     -d '{"clientId":2,"clientName":"client with no projects","projects":[]}' "$base/client/update" >/dev/null
+echo 'Hibernate REST: clients with no projects can be read and written without Client System'
+docker run -d --name "$client_stub" --network "$network" --network-alias client-system \
+    -v "$PWD/target/test-classes:/checks:ro" --entrypoint java "$image" \
+    "${probe_launcher[@]}" client-stub >/dev/null
+client_stub_ready() {
+    [[ "$(docker logs "$client_stub" 2>&1)" == *'Client System stub ready'* ]]
+}
+retry 10 client_stub_ready
+client_stub_reached() {
+    [[ "$(curl -fsS --max-time 4 -H "$admin_header" "$base/client/2" | jq -c .projects)" == '[]' ]] &&
+        [[ "$(docker logs "$client_stub" 2>&1)" == *'Client System received GET /client-system/client/2/projects'* ]]
+}
+retry 15 client_stub_reached
+echo 'Client System: packaged app requested projects at its configured URL'
 curl -fsS -X DELETE -H "$admin_header" "$base/client/2" >/dev/null
 [[ "$(db_query 'SELECT COUNT(*) FROM client WHERE id=2')" == 0 ]]
-echo 'Hibernate REST: clients with no projects can be read and written without Client System'
 
 timeout 35s docker run --rm --network "$network" "${env_args[@]}" \
     -v "$PWD/target/test-classes:/checks:ro" --entrypoint java "$image" \
-    -cp /app/snowman.jar:/checks com.mycompany.entapp.snowman.ContainerDependencyProbe
+    "${probe_launcher[@]}"
 
 slow_response=$(mktemp)
 curl -fsS --max-time 12 -H 'Authorization: Bearer local.synthetic.slow-operator' \

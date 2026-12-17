@@ -10,16 +10,23 @@ import com.mycompany.entapp.snowman.infrastructure.rest.SnowmanAccessFilter;
 import com.mycompany.entapp.snowman.infrastructure.rest.SnowmanErrorHandler;
 import jakarta.servlet.DispatcherType;
 import jakarta.servlet.Filter;
-import org.eclipse.jetty.ee10.servlet.FilterHolder;
-import org.eclipse.jetty.ee10.servlet.ServletContextHandler;
-import org.eclipse.jetty.ee10.servlet.ServletHolder;
-import org.eclipse.jetty.server.Server;
-import org.eclipse.jetty.server.ServerConnector;
-import org.eclipse.jetty.server.handler.GracefulHandler;
-import org.springframework.web.context.support.AnnotationConfigWebApplicationContext;
-import org.springframework.web.servlet.DispatcherServlet;
+import org.eclipse.jetty.ee10.webapp.AbstractConfiguration;
+import org.eclipse.jetty.ee10.webapp.WebAppContext;
+import org.springframework.boot.Banner;
+import org.springframework.boot.SpringApplication;
+import org.springframework.boot.autoconfigure.ImportAutoConfiguration;
+import org.springframework.boot.autoconfigure.context.LifecycleAutoConfiguration;
+import org.springframework.boot.autoconfigure.web.servlet.DispatcherServletAutoConfiguration;
+import org.springframework.boot.autoconfigure.web.servlet.ServletWebServerFactoryAutoConfiguration;
+import org.springframework.boot.web.embedded.jetty.JettyServletWebServerFactory;
+import org.springframework.boot.web.server.WebServerFactoryCustomizer;
+import org.springframework.boot.web.servlet.FilterRegistrationBean;
+import org.springframework.context.annotation.Bean;
+import org.springframework.core.Ordered;
+import org.springframework.core.env.MapPropertySource;
 
-import java.util.EnumSet;
+import java.util.List;
+import java.util.Map;
 
 public class EnterpriseApplication {
 
@@ -34,7 +41,7 @@ public class EnterpriseApplication {
                 return;
             }
             if (args.length != 0) {
-                throw new RuntimeSettings.InvalidSetting("Usage: java -jar Snowman-jar-with-dependencies.jar [migrate [--local-demo]]");
+                throw new RuntimeSettings.InvalidSetting("Usage: java -jar Snowman.jar [migrate [--local-demo]]");
             }
             serve(RuntimeSettings.load(System.getenv(), System.getProperty("port")), new SnowmanAccessFilter());
         } catch (RuntimeSettings.InvalidSetting e) {
@@ -43,52 +50,45 @@ public class EnterpriseApplication {
         }
     }
 
-    static void serve(RuntimeSettings settings, Filter accessFilter) throws Exception {
-        Server server = new Server();
-        server.setOpenEarly(false);
-        server.setStopTimeout(8_000);
-        server.setErrorHandler(new SnowmanErrorHandler());
-
-        ServerConnector connector = new ServerConnector(server);
-        connector.setHost("0.0.0.0");
-        connector.setPort(settings.port());
-        server.addConnector(connector);
-
-        var spring = new AnnotationConfigWebApplicationContext();
-        spring.register(SnowmanConfiguration.class);
-        settings.configure(spring);
-
-        ServletContextHandler web = new ServletContextHandler();
-        web.setContextPath("/");
-        web.setErrorHandler(new SnowmanErrorHandler());
-        web.addFilter(new FilterHolder(accessFilter), "/*", EnumSet.of(DispatcherType.REQUEST));
-        ServletHolder dispatcher = new ServletHolder(new DispatcherServlet(spring));
-        dispatcher.setInitOrder(1);
-        web.addServlet(dispatcher, "/");
-
-        GracefulHandler graceful = new GracefulHandler();
-        graceful.setHandler(web);
-        server.setHandler(graceful);
-        try {
-            server.start();
-        } catch (Exception | Error failure) {
-            stop(server, spring);
-            throw failure;
-        }
-        Runtime.getRuntime().addShutdownHook(new Thread(() -> stop(server, spring), "snowman-shutdown"));
-        server.join();
+    static void serve(RuntimeSettings settings, Filter accessFilter) {
+        var application = new SpringApplication(SnowmanConfiguration.class, WebBootstrap.class);
+        application.setBannerMode(Banner.Mode.OFF);
+        application.addInitializers(context -> {
+            settings.configure(context);
+            context.getEnvironment().getPropertySources().addFirst(new MapPropertySource("snowmanWebRuntime", Map.of(
+                    "server.address", "0.0.0.0",
+                    "server.port", settings.port(),
+                    "server.shutdown", "graceful",
+                    "spring.lifecycle.timeout-per-shutdown-phase", "8s",
+                    "spring.mvc.servlet.load-on-startup", 1
+            )));
+            var registration = new FilterRegistrationBean<>(accessFilter);
+            registration.setName("snowmanAccessFilter");
+            registration.setUrlPatterns(List.of("/*"));
+            registration.setDispatcherTypes(DispatcherType.REQUEST);
+            registration.setOrder(Ordered.HIGHEST_PRECEDENCE);
+            context.addBeanFactoryPostProcessor(factory ->
+                    factory.registerSingleton("snowmanAccessFilterRegistration", registration));
+        });
+        application.run();
+        SpringApplication.getShutdownHandlers().add(
+                () -> System.out.println("Shutdown complete: Jetty stopped and Spring context closed"));
     }
 
-    private static void stop(Server server, AnnotationConfigWebApplicationContext spring) {
-        try {
-            try {
-                server.stop();
-            } finally {
-                spring.close();
-            }
-            System.out.println("Shutdown complete: Jetty stopped and Spring context closed");
-        } catch (Exception e) {
-            System.err.println("Snowman shutdown failed: " + e.getClass().getSimpleName());
+    @ImportAutoConfiguration({ServletWebServerFactoryAutoConfiguration.class, DispatcherServletAutoConfiguration.class,
+            LifecycleAutoConfiguration.class})
+    static class WebBootstrap {
+        @Bean
+        WebServerFactoryCustomizer<JettyServletWebServerFactory> snowmanJettyErrors() {
+            return factory -> {
+                factory.addServerCustomizers(server -> server.setErrorHandler(new SnowmanErrorHandler()));
+                factory.addConfigurations(new AbstractConfiguration(new AbstractConfiguration.Builder()) {
+                    @Override
+                    public void configure(WebAppContext context) {
+                        context.setErrorHandler(new SnowmanErrorHandler());
+                    }
+                });
+            };
         }
     }
 }

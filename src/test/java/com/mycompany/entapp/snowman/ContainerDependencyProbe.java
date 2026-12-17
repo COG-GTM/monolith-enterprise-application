@@ -11,6 +11,7 @@ import com.mycompany.entapp.snowman.infrastructure.messaging.dto.ClientDTO;
 import com.mycompany.entapp.snowman.infrastructure.messaging.dto.EmployeeDTO;
 import com.mycompany.entapp.snowman.infrastructure.messaging.dto.ProjectDTO;
 import com.mycompany.entapp.snowman.infrastructure.rest.SmokeAccessFixture;
+import com.sun.net.httpserver.HttpServer;
 import jakarta.jms.DeliveryMode;
 import jakarta.jms.ObjectMessage;
 import jakarta.jms.Session;
@@ -21,6 +22,8 @@ import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import java.io.ObjectInputFilter;
+import java.net.InetSocketAddress;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Date;
 import java.util.HashSet;
@@ -32,6 +35,10 @@ public class ContainerDependencyProbe {
     public static void main(String[] args) throws Exception {
         if (args.length == 1 && "serve".equals(args[0])) {
             EnterpriseApplication.serve(RuntimeSettings.load(System.getenv(), null), SmokeAccessFixture.filter());
+            return;
+        }
+        if (args.length == 1 && "client-stub".equals(args[0])) {
+            serveClientStub();
             return;
         }
         try (var context = new AnnotationConfigApplicationContext()) {
@@ -119,4 +126,23 @@ public class ContainerDependencyProbe {
         }
     }
 
+    private static void serveClientStub() throws Exception {
+        var stub = HttpServer.create(new InetSocketAddress(8080), 0);
+        stub.createContext("/client-system/client/2/projects", exchange -> {
+            try (exchange) {
+                if (!"GET".equals(exchange.getRequestMethod())
+                        || !"/client-system/client/2/projects".equals(exchange.getRequestURI().toString())) {
+                    exchange.sendResponseHeaders(404, -1);
+                    return;
+                }
+                byte[] body = "{\"project\":[]}".getBytes(StandardCharsets.UTF_8);
+                exchange.getResponseHeaders().set("Content-Type", "application/json");
+                exchange.sendResponseHeaders(200, body.length);
+                exchange.getResponseBody().write(body);
+                System.out.println("Client System received GET /client-system/client/2/projects");
+            }
+        });
+        stub.start();
+        System.out.println("Client System stub ready");
+    }
 }
