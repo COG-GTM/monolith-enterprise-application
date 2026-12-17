@@ -30,6 +30,9 @@ public class EmployeeDaoImpl extends AbstractHibernateDao implements EmployeeDao
     public void deleteEmployee(int employeeId) {
         Employee employeeToDelete = retrieveEmployee(employeeId);
         if (employeeToDelete != null) {
+            getEntityManager().createQuery("delete from EmployeeProject ep where ep.employee.id = :id")
+                .setParameter("id", employeeId)
+                .executeUpdate();
             getEntityManager().remove(employeeToDelete);
         }
     }

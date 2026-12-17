@@ -214,6 +214,7 @@ echo 'Spring/Jackson REST: app version, cache clear, and JDBC user delete'
 [[ "$(curl -fsS -H "$admin_header" "$base/client/1" | jq -r '.projects[].title')" == 'project 1' ]]
 curl -fsS -H "$admin_header" -X DELETE "$base/employee/4/delete" >/dev/null
 [[ "$(db_query 'SELECT COUNT(*) FROM employee WHERE id=4')" == 0 ]]
+[[ "$(db_query 'SELECT COUNT(*) FROM employee_project WHERE employee_id=4')" == 0 ]]
 echo 'Hibernate REST: employee, project, and client reads; transactional employee delete'
 
 curl -fsS -H "$admin_header" -H 'Content-Type: application/json' \
@@ -226,6 +227,14 @@ for method in GET HEAD; do
 done
 [[ "$(db_query 'SELECT COUNT(*) FROM project WHERE id=3')" == 1 ]]
 echo 'Hibernate REST: project deletion rejects GET and HEAD without changing MySQL'
+
+curl -fsS -X DELETE -H "$admin_header" "$base/project/3/delete" >/dev/null
+[[ "$(db_query 'SELECT COUNT(*) FROM project WHERE id=3')" == 0 ]]
+[[ "$(db_query 'SELECT COUNT(*) FROM employee_project WHERE project_id=3')" == 0 ]]
+curl -fsS -X DELETE -H "$admin_header" "$base/client/5" >/dev/null
+[[ "$(db_query 'SELECT COUNT(*) FROM project WHERE id=5')" == 0 ]]
+[[ "$(db_query 'SELECT COUNT(*) FROM employee_project WHERE project_id=5')" == 0 ]]
+echo 'Hibernate REST: employee, project, and client deletes remove linked assignments'
 
 timeout 35s docker run --rm --network "$network" "${env_args[@]}" \
     -v "$PWD/target/test-classes:/checks:ro" --entrypoint java "$image" \

@@ -2,6 +2,7 @@ package com.mycompany.entapp.snowman.infrastructure.db.dao.impl;
 
 import com.mycompany.entapp.snowman.domain.model.Project;
 import jakarta.persistence.EntityManager;
+import jakarta.persistence.Query;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.mockito.InjectMocks;
@@ -10,6 +11,7 @@ import org.mockito.junit.MockitoJUnitRunner;
 
 import static org.junit.Assert.assertSame;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -59,9 +61,14 @@ public class ProjectDaoImplUTest {
         Project project = new Project();
         project.setId(4);
         when(entityManager.find(Project.class, 4)).thenReturn(project);
+        Query assignments = mock(Query.class);
+        when(entityManager.createQuery("delete from EmployeeProject ep where ep.project.id = :id"))
+            .thenReturn(assignments);
+        when(assignments.setParameter("id", 4)).thenReturn(assignments);
 
         sut.removeProject(4);
 
+        verify(assignments).executeUpdate();
         verify(entityManager).remove(project);
     }
 

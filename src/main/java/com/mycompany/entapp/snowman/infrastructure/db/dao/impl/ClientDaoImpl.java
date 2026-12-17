@@ -31,6 +31,12 @@ public class ClientDaoImpl extends AbstractHibernateDao implements ClientDao {
     public void removeClient(int clientId) {
         Client clientToDelete = getEntityManager().find(Client.class, clientId);
         if (clientToDelete != null) {
+            getEntityManager().createQuery("""
+                    delete from EmployeeProject ep
+                    where ep.project.id in (select p.id from Project p where p.client.id = :id)
+                    """)
+                .setParameter("id", clientId)
+                .executeUpdate();
             getEntityManager().remove(clientToDelete);
         }
     }

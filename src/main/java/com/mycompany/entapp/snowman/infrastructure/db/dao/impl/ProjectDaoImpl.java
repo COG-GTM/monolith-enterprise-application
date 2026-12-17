@@ -30,6 +30,9 @@ public class ProjectDaoImpl extends AbstractHibernateDao implements ProjectDao {
     public void removeProject(int projectId) {
         Project projectToDelete = retrieveProject(projectId);
         if (projectToDelete != null) {
+            getEntityManager().createQuery("delete from EmployeeProject ep where ep.project.id = :id")
+                .setParameter("id", projectId)
+                .executeUpdate();
             getEntityManager().remove(projectToDelete);
         }
     }
