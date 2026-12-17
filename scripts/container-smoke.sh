@@ -346,7 +346,9 @@ run_app 8090 fixture -e SNOWMAN_SCHEDULER_ENABLED=true
 retry 45 probe_up
 echo 'Default startup port: 8090'
 docker logs "$app" 2>&1 | awk '
-    /Scheduler org.springframework.scheduling.quartz.SchedulerFactoryBean#0 started\./ { scheduler = NR }
+    index($0, "Scheduler org.springframework.scheduling.quartz.SchedulerFactoryBean#0_$_") && / started[.]$/ {
+        scheduler = NR
+    }
     /Started ServerConnector@/ && !listener { listener = NR }
     END { exit !(scheduler && listener && scheduler < listener) }
 '
