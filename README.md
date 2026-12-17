@@ -114,7 +114,7 @@ Known issue: with `hibernate.hbm2ddl.auto=validate`, startup currently fails wit
 mvn test
 ```
 
-Some existing unit tests currently fail (4 failures and 12 errors out of 56 tests, e.g. in `EmployeeRestEndpointUTest`).
+Some existing unit tests currently fail (4 failures and 12 errors out of 58 tests, e.g. in `EmployeeRestEndpointUTest`).
 
 ### <a name="architecture"></a>Software Architecture
 
