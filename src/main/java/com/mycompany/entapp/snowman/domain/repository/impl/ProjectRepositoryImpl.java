@@ -9,6 +9,7 @@ import com.mycompany.entapp.snowman.domain.model.Project;
 import com.mycompany.entapp.snowman.domain.repository.ProjectRepository;
 import com.mycompany.entapp.snowman.infrastructure.db.dao.ProjectDao;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.cache.annotation.CacheEvict;
 import org.springframework.stereotype.Repository;
 
 @Repository
@@ -27,6 +28,7 @@ public class ProjectRepositoryImpl implements ProjectRepository {
         projectDao.saveProject(project);
     }
 
+    @CacheEvict(value = "clientFindCache", allEntries = true)
     @Override
     public void removeProject(int projectId) {
         projectDao.removeProject(projectId);
