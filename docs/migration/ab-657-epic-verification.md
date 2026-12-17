@@ -1,6 +1,6 @@
 # AB-657: Integration branch verification
 
-Verified on 2026-12-01 UTC against `0447ce78236119e06704f0fe522a4b56d7cb7850`
+Pre-AB-710 baseline verified on 2026-12-01 UTC against `0447ce78236119e06704f0fe522a4b56d7cb7850`
 (`devin/ab-657-snowman-gcp-migration`). The branch includes [AB-658 #88](https://github.com/COG-GTM/monolith-enterprise-application/pull/88),
 [AB-659 #94](https://github.com/COG-GTM/monolith-enterprise-application/pull/94)
 and [AB-660 #93](https://github.com/COG-GTM/monolith-enterprise-application/pull/93).
@@ -22,15 +22,13 @@ acceptance or authorization to deploy.
 | A Cloud SQL restore and a timed cutover and rollback rehearsal meet approved RPO, RTO, and downtime thresholds. If live migration is in scope, use a signed go/no-go checklist, reconcile data and integrations, and complete the agreed observation window before retiring legacy capacity. | Not verifiable without GCP | No restore or timed rehearsal; RPO, RTO and downtime thresholds are proposed, not approved. A synthetic rehearsal and handoff are still required; live cutover and legacy retirement are out of scope under the current discovery finding. |
 | Scope excludes decomposition into microservices, automatic replacement of JMS with Pub/Sub, and unrelated completion of demo features. | Met | The branch retains one Snowman application, ActiveMQ/JMS and its payload contracts. Demo gaps remain documented rather than filled in as migration work. |
 
-## Reproduce local verification
+## Reproduce local verification with Spring Boot
 
 See the [README prerequisites](../../README.md#prerequisites). The smoke
 script needs Docker, Bash, `curl`, `jq`, `openssl`, `awk`, `grep`, and GNU
 coreutils (`date`, `dirname`, `mktemp`, `rm`, `sleep`, `timeout`).
 
-The recorded run used Ubuntu (linux/amd64), OpenJDK 21.0.13.1, Maven 3.6.3,
-Docker 29.9.2, and Buildx 0.38.1. On the current branch, run these commands
-from the repository root to verify the Spring Boot artifact:
+Run these commands from the repository root to verify the Spring Boot artifact:
 
 ```bash
 mvn -B -ntp clean verify
@@ -42,12 +40,18 @@ docker buildx build --builder default --provenance=false --output=type=docker,re
 bash scripts/container-smoke.sh snowman:ab-657-epic-verify
 ```
 
+## Pre-AB-710 baseline results
+
+The results below are from the December 1 baseline, not the Spring Boot build.
+The run used Ubuntu (linux/amd64), OpenJDK 21.0.13.1, Maven 3.6.3, Docker
+29.9.2, and Buildx 0.38.1.
+
 Maven reported `Tests run: 75, Failures: 0, Errors: 0, Skipped: 2` and
 `BUILD SUCCESS`. Failsafe reported `No tests to run.`; the Docker smoke
 is separate from Maven. Both skips are in `ClientServiceImplUTest`: handling a
 missing client during create and delete dereferences the missing record.
 The JDK 21 compile and old PowerMock failures cited for pre-AB-659
-revisions do not occur at this head. The build consistently uses Jetty
+revisions did not occur in this baseline. The build used Jetty
 12.0.38 with its Jakarta EE 10 servlet module. Shaded JAR SHA-256:
 `66ae14993e0bc6ddc7fead44b330a7eb9bcffae3f50ffd0831b4f27c21285534`.
 

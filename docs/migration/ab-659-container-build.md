@@ -52,8 +52,9 @@ after confirming the mirror has that digest.
 
 ### Historical local verification before the AB-660 integration merge (JDK 21.0.13.1)
 
-See the [AB-657 verification record](ab-657-epic-verification.md) for current
-results from the combined integration branch.
+See the [AB-657 verification record](ab-657-epic-verification.md) for Spring Boot
+verification commands and separately labeled pre-AB-710 baseline results. The
+digests below predate Spring Boot packaging.
 
 - `mvn -B -ntp clean verify`: **60 tests, 0 failures, 0 errors, 2 skipped**.
   A second clean package produced the same executable JAR SHA-256.
