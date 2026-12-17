@@ -209,6 +209,13 @@ curl -fsS -H "$admin_header" -X DELETE "$base/user/4/delete" >/dev/null
 [[ "$(db_query 'SELECT COUNT(*) FROM user WHERE id=4')" == 0 ]]
 echo 'Spring/Jackson REST: app version, cache clear, and JDBC user delete'
 
+[[ "$(curl -fsS -H "$admin_header" "$base/employee/1" | jq -r .role)" == 'Software Developer' ]]
+[[ "$(curl -fsS -H "$admin_header" "$base/project/1" | jq -r .title)" == 'project 1' ]]
+[[ "$(curl -fsS -H "$admin_header" "$base/client/1" | jq -r '.projects[].title')" == 'project 1' ]]
+curl -fsS -H "$admin_header" -X DELETE "$base/employee/4/delete" >/dev/null
+[[ "$(db_query 'SELECT COUNT(*) FROM employee WHERE id=4')" == 0 ]]
+echo 'Hibernate REST: employee, project, and client reads; transactional employee delete'
+
 timeout 35s docker run --rm --network "$network" "${env_args[@]}" \
     -v "$PWD/target/test-classes:/checks:ro" --entrypoint java "$image" \
     -cp /app/snowman.jar:/checks com.mycompany.entapp.snowman.ContainerDependencyProbe
