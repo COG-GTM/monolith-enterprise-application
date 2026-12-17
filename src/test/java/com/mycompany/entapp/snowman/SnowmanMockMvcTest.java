@@ -273,6 +273,10 @@ class SnowmanMockMvcTest {
     void openApiGeneratesAdminOnlyJsonAndYamlWithSnowmanContracts() throws Exception {
         var jsonResponse = adminRoute(() -> get("/v3/api-docs"));
         var yamlResponse = adminRoute(() -> get("/v3/api-docs.yaml"));
+        assertTrue(MediaType.parseMediaType(yamlResponse.getContentType())
+                .isCompatibleWith(MediaType.parseMediaType("application/vnd.oai.openapi")));
+        assertFalse(yamlResponse.getContentAsString().stripLeading().startsWith("{"),
+                "The YAML endpoint must not return a JSON object");
         JsonNode spec = json.readTree(jsonResponse.getContentAsByteArray());
         JsonNode yamlSpec = Yaml.mapper().readTree(yamlResponse.getContentAsByteArray());
 
