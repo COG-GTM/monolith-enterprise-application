@@ -88,6 +88,34 @@ mvn liquibase:update
 
 Liquibase `update` is also bound to the `process-resources` phase, so `package` and `test` need MySQL running too.
 
+##### Bootstrapping an existing MySQL server
+
+The Docker setup above needs no script. For an existing server, run `init-db.sql` as an administrator:
+
+```sql
+SET @app_password = '<app password>', @migration_password = '<migration password>';
+SOURCE src/main/resources/db/scripts/init-db.sql
+```
+
+This creates `snowman`, the application account `username` (SELECT/INSERT/UPDATE/DELETE on `snowman.*`) and
+the migration account `snowman_migrator` (DDL on `snowman.*`), each for local socket and `127.0.0.1` TCP
+connections. Run migrations as the migration account:
+
+```bash
+mvn liquibase:update -Dliquibase.username=snowman_migrator -Dliquibase.password='<migration password>'
+```
+
+The application password must match `jdbc.password` in `application.properties` and the password in `AbstractJDBCDao`.
+
+If an older version of this script ran, check for its password-less, globally privileged account:
+
+```sql
+SELECT user, host FROM mysql.user WHERE user = 'user';
+DROP USER 'user'@'localhost';
+```
+
+Drop the account only if nothing else uses it.
+
 #### Build
 
 ```bash
