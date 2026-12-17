@@ -47,6 +47,8 @@ public class EmployeeRestEndpointUTest {
         Employee employee = new Employee();
         EmployeeResource employeeResource = new EmployeeResource();
 
+        employeeResourceMapperStatic = Mockito.mockStatic(EmployeeResourceMapper.class);
+        Mockito.when(employeeService.getEmployee(employeeId)).thenReturn(employee);
         employeeResourceMapperStatic.when(() -> EmployeeResourceMapper.mapEmployeeToEmployeeResource(employee)).thenReturn(employeeResource);
 
         ResponseEntity<EmployeeResource> responseEntity = systemUnderTest.getEmployee(employeeId);
