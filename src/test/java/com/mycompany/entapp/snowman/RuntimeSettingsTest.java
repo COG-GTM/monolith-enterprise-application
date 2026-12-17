@@ -1,8 +1,12 @@
 package com.mycompany.entapp.snowman;
 
+import com.mycompany.entapp.snowman.config.ClientSystemConfiguration;
 import org.junit.jupiter.api.Test;
-import org.springframework.context.support.GenericXmlApplicationContext;
+import org.springframework.context.annotation.AnnotationConfigApplicationContext;
 import org.springframework.context.support.PropertySourcesPlaceholderConfigurer;
+import org.springframework.http.converter.StringHttpMessageConverter;
+import org.springframework.http.converter.json.MappingJackson2HttpMessageConverter;
+import org.springframework.http.converter.xml.SourceHttpMessageConverter;
 import org.springframework.web.client.ResourceAccessException;
 import org.springframework.web.client.RestTemplate;
 
@@ -11,6 +15,7 @@ import java.net.ServerSocket;
 import java.net.SocketTimeoutException;
 import java.sql.SQLException;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
@@ -125,8 +130,8 @@ public class RuntimeSettingsTest {
         var settings = RuntimeSettings.load(env, null);
         assertEquals(900, settings.properties().get("client.system.connectTimeout"));
         try (var server = new ServerSocket(0, 1, InetAddress.getByName("127.0.0.1"));
-             var context = new GenericXmlApplicationContext()) {
-            context.load("classpath:META-INF/application-context-rest.xml");
+             var context = new AnnotationConfigApplicationContext()) {
+            context.register(ClientSystemConfiguration.class);
             settings.configure(context);
             context.registerBean(PropertySourcesPlaceholderConfigurer.class);
             context.refresh();
@@ -137,6 +142,20 @@ public class RuntimeSettingsTest {
         }
         env.put("CLIENT_SYSTEM_READ_TIMEOUT_MS", "0");
         assertThrows(RuntimeSettings.InvalidSetting.class, () -> RuntimeSettings.load(env, null));
+    }
+
+    @Test
+    public void configuredClientSystemRestTemplatePreservesMessageConverters() {
+        try (var context = new AnnotationConfigApplicationContext()) {
+            RuntimeSettings.load(SETTINGS, null).configure(context);
+            context.register(ClientSystemConfiguration.class, PropertySourcesPlaceholderConfigurer.class);
+            context.refresh();
+
+            assertEquals(List.of(StringHttpMessageConverter.class, MappingJackson2HttpMessageConverter.class,
+                            SourceHttpMessageConverter.class),
+                    context.getBean(RestTemplate.class).getMessageConverters().stream()
+                            .map(Object::getClass).toList());
+        }
     }
 
     @Test

@@ -5,6 +5,7 @@
  */
 package com.mycompany.entapp.snowman.domain.service.impl;
 
+import com.mycompany.entapp.snowman.config.ClientSystemConfiguration;
 import com.mycompany.entapp.snowman.domain.exception.SnowmanException;
 import com.mycompany.entapp.snowman.domain.model.Client;
 import com.mycompany.entapp.snowman.domain.model.Project;
@@ -18,8 +19,6 @@ import org.mockito.Mock;
 import org.mockito.Mockito;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.context.annotation.AnnotationConfigApplicationContext;
-import org.springframework.context.annotation.AnnotationConfigUtils;
-import org.springframework.context.support.GenericXmlApplicationContext;
 import org.springframework.context.support.PropertySourcesPlaceholderConfigurer;
 import org.springframework.core.env.MapPropertySource;
 import org.springframework.web.client.RestTemplate;
@@ -129,12 +128,11 @@ public class ClientServiceImplUTest {
         });
         server.start();
         var executor = Executors.newSingleThreadExecutor();
-        try (var context = new GenericXmlApplicationContext()) {
+        try (var context = new AnnotationConfigApplicationContext()) {
             Client client = getClient();
             client.setProjects(Collections.emptySet());
             Mockito.when(clientRepository.getClient(client.getId())).thenReturn(client);
-            context.load("classpath:META-INF/application-context-rest.xml");
-            AnnotationConfigUtils.registerAnnotationConfigProcessors(context);
+            context.register(ClientSystemConfiguration.class);
             context.getEnvironment().getPropertySources().addFirst(new MapPropertySource("fixture",
                     Map.of("client.system.url", "http://127.0.0.1:" + server.getAddress().getPort(),
                             "client.system.connectTimeout", 1000, "client.system.readTimeout", 15000)));
