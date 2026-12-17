@@ -245,6 +245,7 @@ echo 'Actuator: aggregate health, liveness and readiness are UP without componen
 curl -fsS --max-time 10 -H "$admin_header" "$base/v3/api-docs" |
     jq -e '(.openapi | startswith("3.")) and .paths["/health"].get and .paths["/app/info"].get
         and .paths["/employee/{employeeId}"].get and (.paths | has("/actuator/health") | not)
+        and (.paths["/cache/{cacheName}/clear"] | has("get") and (has("options") | not))
         and (.components.schemas.ProjectResource.properties.dateStarted | .type == "integer" and .format == "int64")' >/dev/null
 echo 'OpenAPI 3: administrator receives spec with existing REST paths; operator is denied'
 [[ "$(curl -fsS -H "$operator_header" "$base/app/info" | jq -r .version)" == 1.0.0 ]]

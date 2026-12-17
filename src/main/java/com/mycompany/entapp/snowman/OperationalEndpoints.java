@@ -80,6 +80,19 @@ class OperationalEndpoints {
     }
 
     @Bean
+    OpenApiCustomizer legacyPathContracts() {
+        return api -> {
+            var paths = api.getPaths();
+            if (paths != null) {
+                var clearCache = paths.get("/cache/{cacheName}/clear");
+                if (clearCache != null) {
+                    clearCache.setOptions(null);
+                }
+            }
+        };
+    }
+
+    @Bean
     OpenApiCustomizer projectDateResponseSchema() {
         return api -> {
             var schemas = api.getComponents().getSchemas();
