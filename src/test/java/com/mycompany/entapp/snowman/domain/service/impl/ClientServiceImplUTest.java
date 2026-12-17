@@ -74,7 +74,7 @@ public class ClientServiceImplUTest {
 
         classUnderTest.getClient(clientId);
 
-        Mockito.verifyZeroInteractions(clientSystemPort);
+        Mockito.verifyNoInteractions(clientSystemPort);
     }
 
     @Test
