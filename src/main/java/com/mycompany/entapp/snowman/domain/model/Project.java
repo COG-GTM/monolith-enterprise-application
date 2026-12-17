@@ -18,6 +18,8 @@ import jakarta.persistence.Id;
 import jakarta.persistence.JoinColumn;
 import jakarta.persistence.ManyToOne;
 import jakarta.persistence.OneToMany;
+import jakarta.persistence.Temporal;
+import jakarta.persistence.TemporalType;
 import java.util.Date;
 import java.util.HashSet;
 import java.util.Set;
@@ -32,9 +34,11 @@ public class Project {
     @Column(name = "project_title", nullable = false, length = 20)
     private String projectTitle;
 
+    @Temporal(TemporalType.DATE)
     @Column(name = "date_started", nullable = false)
     private Date dateStarted;
 
+    @Temporal(TemporalType.DATE)
     @Column(name = "date_ended")
     private Date dateEnded;
 
