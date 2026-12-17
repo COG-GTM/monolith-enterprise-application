@@ -29,6 +29,7 @@ import org.springframework.core.env.MapPropertySource;
 
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 import static java.util.Map.entry;
 
@@ -99,8 +100,12 @@ class OperationalEndpoints {
             var project = schemas == null ? null : schemas.get("ProjectResource");
             if (project != null) {
                 for (String date : List.of("dateStarted", "dateEnded")) {
-                    project.addProperty(date, new IntegerSchema().format("int64")
-                            .description("Milliseconds since the Unix epoch"));
+                    var schema = new IntegerSchema().format("int64")
+                            .description("Milliseconds since the Unix epoch");
+                    if ("dateEnded".equals(date)) {
+                        schema.setTypes(Set.of("integer", "null"));
+                    }
+                    project.addProperty(date, schema);
                 }
             }
         };
