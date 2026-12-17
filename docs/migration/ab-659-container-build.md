@@ -15,8 +15,8 @@ docker buildx build --builder snowman-builder --provenance=false --output=type=d
 bash scripts/container-smoke.sh snowman:local
 ```
 
-Maven creates the runnable `target/Snowman.jar` without a database
-or broker. Do not build the image from the thin `target/Snowman.jar`. The Docker build
+Maven creates the executable Spring Boot JAR at `target/Snowman.jar` without a database
+or broker. Build the image from that JAR, not from the thin `target/Snowman.jar.original`. The Docker build
 copies only the packaged JAR into a digest-pinned Temurin Java 21 image; it does not run
 a build or migration. The Docker user is numeric UID/GID 10001. The BuildKit
 exporter uses the same containerized builder driver as CI and rewrites image timestamps using the same instant as Maven's
