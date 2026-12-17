@@ -246,6 +246,7 @@ curl -fsS --max-time 10 -H "$admin_header" "$base/v3/api-docs" |
     jq -e '(.openapi | startswith("3.")) and .paths["/health"].get and .paths["/app/info"].get
         and .paths["/employee/{employeeId}"].get and (.paths | has("/actuator/health") | not)
         and (.paths["/cache/{cacheName}/clear"] | has("get") and (has("options") | not))
+        and (.paths | has("/project/update%7D") and (has("/project/update}") | not))
         and (.components.schemas.ProjectResource.properties.dateStarted | .type == "integer" and .format == "int64")
         and (.components.schemas.ProjectResource.properties.dateEnded
             | (.type | sort) == ["integer", "null"] and .format == "int64")' >/dev/null

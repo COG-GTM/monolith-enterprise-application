@@ -89,6 +89,10 @@ class OperationalEndpoints {
                 if (clearCache != null) {
                     clearCache.setOptions(null);
                 }
+                var updateProject = paths.remove("/project/update}");
+                if (updateProject != null) {
+                    paths.addPathItem("/project/update%7D", updateProject);
+                }
             }
         };
     }
