@@ -43,8 +43,8 @@ backend web service.
 
 ### <a name="prerequisites"></a>Pre - Requisites
 
-- Java JDK 7
-- Maven
+- Java JDK 8
+- Maven 3.6+
 - MySQL
  
  
@@ -55,9 +55,9 @@ backend web service.
 
 #### Prerequisites
 
-- JDK 8 (the code targets Java 7; these steps were verified with JDK 8)
-- Maven 3
-- MySQL 8 on `localhost:3306` with database `snowman`, started with `lower_case_table_names=1`
+- JDK 8 (the code targets Java 8; the app also runs on JDK 17 with `--add-opens java.base/java.lang=ALL-UNNAMED`, but the PowerMock unit tests need JDK 8)
+- Maven 3.6+
+- MySQL 5.7 or 8 on `localhost:3306` with database `snowman`, started with `lower_case_table_names=1`
   (the Liquibase schema creates lower-case tables such as `employee`)
 - ActiveMQ on `localhost:61616`
 
@@ -105,16 +105,11 @@ java -Dport=9090 -jar target/Snowman.jar  # custom port
 
 Use `Snowman.jar`: `run.sh` launches the thin jar, which has no `Main-Class`.
 
-Known issue: with `hibernate.hbm2ddl.auto=validate`, startup currently fails with
-`Schema-validation: missing table [hibernate_sequence]` because the Liquibase changelog does not create that table.
-
 #### Test
 
 ```bash
 mvn test
 ```
-
-Some existing unit tests currently fail (4 failures and 12 errors out of 56 tests, e.g. in `EmployeeRestEndpointUTest`).
 
 ### <a name="architecture"></a>Software Architecture
 

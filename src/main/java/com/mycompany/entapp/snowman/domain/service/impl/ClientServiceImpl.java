@@ -44,10 +44,10 @@ public class ClientServiceImpl implements ClientService {
 
         LOG.info("Retrieved client: {}", client);
 
-        if (client.getProjects().isEmpty()) {
+        if (client != null && client.getProjects().isEmpty()) {
             // call Client System REST endpoint to get its project data.
 
-            ResponseEntity<String> response = makeRequest();
+            ResponseEntity<String> response = makeRequest(clientId);
 
             // retry
             int retryCount = 0;
@@ -56,7 +56,7 @@ public class ClientServiceImpl implements ClientService {
                     break;
                 }
 
-                response = makeRequest();
+                response = makeRequest(clientId);
                 retryCount++;
             }
 
@@ -78,8 +78,8 @@ public class ClientServiceImpl implements ClientService {
         }
     }
 
-    private ResponseEntity<String> makeRequest() {
-        return restTemplate.getForEntity(URI, String.class);
+    private ResponseEntity<String> makeRequest(int clientId) {
+        return restTemplate.getForEntity(URI, String.class, clientId);
     }
 
     @Override

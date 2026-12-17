@@ -19,7 +19,7 @@ public final class EmployeeResourceMapper {
         employeeResource.setEmployeeId(employee.getId());
         employeeResource.setFirstName(employee.getFirstname());
         employeeResource.setSecondName(employee.getSurname());
-        employeeResource.setRole(employee.getRole().getRole());
+        employeeResource.setRole(employee.getRole() == null ? null : employee.getRole().getRole());
         return employeeResource;
     }
 

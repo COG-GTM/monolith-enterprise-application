@@ -18,13 +18,25 @@ public class EmployeeResourceMapperUTest {
     @Test
     public void givenEmployee_whenMapEmployeeToEmployeeResource_thenReturnEmployeeResource() {
         Employee employee = EmployeeTestHelper.getEmployee();
+        employee.getRole().setRole("Role");
 
         EmployeeResource actualEmployeeResource = EmployeeResourceMapper.mapEmployeeToEmployeeResource(employee);
 
         assertEquals(1, actualEmployeeResource.getEmployeeId());
-        assertEquals("firstName", actualEmployeeResource.getFirstName());
-        assertEquals("surName", actualEmployeeResource.getSecondName());
-        assertEquals("role", actualEmployeeResource.getRole());
+        assertEquals("FirstName", actualEmployeeResource.getFirstName());
+        assertEquals("Surname", actualEmployeeResource.getSecondName());
+        assertEquals("Role", actualEmployeeResource.getRole());
+    }
+
+    @Test
+    public void givenEmployeeWithoutRole_whenMapEmployeeToEmployeeResource_thenRoleIsNull() {
+        Employee employee = EmployeeTestHelper.getEmployee();
+        employee.setRole(null);
+
+        EmployeeResource actualEmployeeResource = EmployeeResourceMapper.mapEmployeeToEmployeeResource(employee);
+
+        assertEquals(1, actualEmployeeResource.getEmployeeId());
+        assertNull(actualEmployeeResource.getRole());
     }
 
     @Test
@@ -45,7 +57,7 @@ public class EmployeeResourceMapperUTest {
         assertEquals("firstName", actualEmployee.getFirstname());
         assertEquals("surname", actualEmployee.getSurname());
         assertEquals(employeeRole, actualEmployee.getRole());
-        assertEquals(null, actualEmployee.getProjects());
+        assertTrue(actualEmployee.getProjects().isEmpty());
     }
 
 }

@@ -10,10 +10,12 @@ import com.mycompany.entapp.snowman.domain.model.Project;
 import org.joda.time.DateTime;
 import org.junit.Test;
 
+import java.util.Arrays;
 import java.util.Date;
+import java.util.Set;
 
 import static org.junit.Assert.assertEquals;
-import static org.junit.Assert.fail;
+import static org.junit.Assert.assertTrue;
 
 public class ProjectResourceMapperUTest {
 
@@ -59,7 +61,19 @@ public class ProjectResourceMapperUTest {
 
     @Test
     public void testMapToProjects() throws Exception {
-        fail("To be Implemented");
+        ProjectResource firstResource = new ProjectResource();
+        firstResource.setProjectId(1);
+        firstResource.setTitle("First Project");
+
+        ProjectResource secondResource = new ProjectResource();
+        secondResource.setProjectId(2);
+        secondResource.setTitle("Second Project");
+
+        Set<Project> projects = ProjectResourceMapper.mapToProjects(Arrays.asList(firstResource, secondResource));
+
+        assertEquals(2, projects.size());
+        assertTrue(projects.contains(ProjectResourceMapper.mapToProject(firstResource)));
+        assertTrue(projects.contains(ProjectResourceMapper.mapToProject(secondResource)));
     }
 
 }
