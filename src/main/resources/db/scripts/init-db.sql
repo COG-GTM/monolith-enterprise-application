@@ -54,3 +54,4 @@ EXECUTE stmt;
 DEALLOCATE PREPARE stmt;
 
 SET SESSION sql_mode = @saved_sql_mode;
+SET @app_password = NULL, @migration_password = NULL, @stmt = NULL;
