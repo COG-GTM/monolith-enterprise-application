@@ -78,21 +78,12 @@ docker run -d --name snowman-activemq -p 127.0.0.1:61616:61616 apache/activemq-c
 until docker exec snowman-mysql mysql -h127.0.0.1 -uusername -ppassword -e 'select 1' snowman >/dev/null 2>&1; do sleep 2; done
 ```
 
-#### Pin dependency versions
-
-`pom.xml` declares open version ranges for Spring, Jetty and Jackson Databind, which resolve to releases that need
-Java 17. Pass these properties to every Maven command below to keep a Java 8 compatible stack:
-
-```bash
-MVN_PINS="-Dspring.version=4.3.30.RELEASE -Djetty.version=9.4.58.v20250814 -Djackson.databind.version=2.12.7.2"
-```
-
 #### Set up the database
 
 Apply the Liquibase migrations (schema and seed data):
 
 ```bash
-mvn $MVN_PINS liquibase:update
+mvn liquibase:update
 ```
 
 Liquibase `update` is also bound to the `process-resources` phase, so `package` and `test` need MySQL running too.
@@ -100,7 +91,7 @@ Liquibase `update` is also bound to the `process-resources` phase, so `package` 
 #### Build
 
 ```bash
-mvn $MVN_PINS -DskipTests clean package
+mvn -DskipTests clean package
 ```
 
 This produces the executable uber jar `target/Snowman.jar` and the thin jar `target/enterprise-application-1.0-SNAPSHOT.jar`.
@@ -120,7 +111,7 @@ Known issue: with `hibernate.hbm2ddl.auto=validate`, startup currently fails wit
 #### Test
 
 ```bash
-mvn $MVN_PINS test
+mvn test
 ```
 
 Some existing unit tests currently fail (4 failures and 12 errors out of 56 tests, e.g. in `EmployeeRestEndpointUTest`).
