@@ -12,6 +12,8 @@ import jakarta.servlet.DispatcherType;
 import jakarta.servlet.Filter;
 import org.eclipse.jetty.ee10.webapp.AbstractConfiguration;
 import org.eclipse.jetty.ee10.webapp.WebAppContext;
+import org.eclipse.jetty.server.Server;
+import org.eclipse.jetty.server.handler.GracefulHandler;
 import org.eclipse.jetty.util.thread.QueuedThreadPool;
 import org.springframework.boot.Banner;
 import org.springframework.boot.SpringApplication;
@@ -20,6 +22,9 @@ import org.springframework.boot.autoconfigure.context.LifecycleAutoConfiguration
 import org.springframework.boot.autoconfigure.web.servlet.DispatcherServletAutoConfiguration;
 import org.springframework.boot.autoconfigure.web.servlet.ServletWebServerFactoryAutoConfiguration;
 import org.springframework.boot.web.embedded.jetty.JettyServletWebServerFactory;
+import org.springframework.boot.web.embedded.jetty.JettyWebServer;
+import org.springframework.boot.web.server.GracefulShutdownCallback;
+import org.springframework.boot.web.server.GracefulShutdownResult;
 import org.springframework.boot.web.server.WebServerFactoryCustomizer;
 import org.springframework.boot.web.servlet.FilterRegistrationBean;
 import org.springframework.context.annotation.Bean;
@@ -79,6 +84,26 @@ public class EnterpriseApplication {
     @ImportAutoConfiguration({ServletWebServerFactoryAutoConfiguration.class, DispatcherServletAutoConfiguration.class,
             LifecycleAutoConfiguration.class})
     static class WebBootstrap {
+        @Bean
+        JettyServletWebServerFactory jettyServletWebServerFactory() {
+            return new JettyServletWebServerFactory() {
+                @Override
+                protected JettyWebServer getJettyWebServer(Server server) {
+                    var graceful = new GracefulHandler(server.getHandler());
+                    server.setHandler(graceful);
+                    return new JettyWebServer(server, getPort() >= 0) {
+                        @Override
+                        public void shutDownGracefully(GracefulShutdownCallback callback) {
+                            var drain = graceful.shutdown();
+                            System.out.println("Shutdown drain started");
+                            drain.whenComplete((ignored, failure) -> callback.shutdownComplete(failure == null
+                                    ? GracefulShutdownResult.IDLE : GracefulShutdownResult.REQUESTS_ACTIVE));
+                        }
+                    };
+                }
+            };
+        }
+
         @Bean
         WebServerFactoryCustomizer<JettyServletWebServerFactory> snowmanJettyErrors() {
             return factory -> {

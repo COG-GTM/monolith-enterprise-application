@@ -283,6 +283,13 @@ timeout 35s docker run --rm --network "$network" "${env_args[@]}" \
     "${probe_launcher[@]}"
 
 slow_response=$(mktemp)
+endpoint=${base#http://}
+exec {keep_alive}<>"/dev/tcp/${endpoint%:*}/${endpoint##*:}"
+printf 'HEAD /app/info HTTP/1.1\r\nHost: %s\r\n%s\r\n\r\n' "$endpoint" "$admin_header" >&"$keep_alive"
+IFS= read -r -t 5 -u "$keep_alive" status_line
+[[ "$status_line" == 'HTTP/1.1 200 '* ]]
+while IFS= read -r -t 5 -u "$keep_alive" header && [[ "$header" != $'\r' ]]; do :; done
+[[ "$header" == $'\r' ]]
 curl -fsS --max-time 12 -H 'Authorization: Bearer local.synthetic.slow-operator' \
     -w ' %{http_code}' "$base/health" >"$slow_response" &
 slow_pid=$!
@@ -291,9 +298,20 @@ in_flight() {
 }
 retry 5 in_flight
 kill -0 "$slow_pid"
-stop_app
+stop_app &
+stop_pid=$!
+drain_started() {
+    [[ "$(docker logs --tail 20 "$app" 2>&1)" == *'Shutdown drain started'* ]]
+}
+retry 3 drain_started
+printf 'HEAD /app/info HTTP/1.1\r\nHost: %s\r\n%s\r\nConnection: close\r\n\r\n' "$endpoint" "$admin_header" >&"$keep_alive"
+IFS= read -r -t 5 -u "$keep_alive" status_line
+exec {keep_alive}>&-
+[[ "$status_line" == 'HTTP/1.1 503 '* ]]
+wait "$stop_pid"
 wait "$slow_pid"
 [[ "$( < "$slow_response")" == '{"status":"UP"} 200' ]]
+echo 'SIGTERM drain: rejected a new request on an existing keep-alive connection with HTTP 503'
 echo 'SIGTERM drain: in-flight authenticated request completed with HTTP 200'
 
 run_app 8090 fixture -e SNOWMAN_SCHEDULER_ENABLED=true
