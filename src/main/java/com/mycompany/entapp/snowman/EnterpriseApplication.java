@@ -79,14 +79,21 @@ public class EnterpriseApplication {
             context.addBeanFactoryPostProcessor(factory ->
                     factory.registerSingleton("snowmanAccessFilterRegistration", registration));
         });
-        application.run();
-        SpringApplication.getShutdownHandlers().add(
-                () -> System.out.println("Shutdown resources closed: Jetty and Spring context"));
+        var webBootstrap = application.run().getBean(WebBootstrap.class);
+        SpringApplication.getShutdownHandlers().add(webBootstrap::reportShutdown);
     }
 
     @ImportAutoConfiguration({ServletWebServerFactoryAutoConfiguration.class, DispatcherServletAutoConfiguration.class,
             LifecycleAutoConfiguration.class})
     static class WebBootstrap {
+        private volatile boolean jettyStopFailed;
+
+        void reportShutdown() {
+            if (!jettyStopFailed) {
+                System.out.println("Shutdown resources closed: Jetty and Spring context");
+            }
+        }
+
         @Bean
         JettyServletWebServerFactory jettyServletWebServerFactory() {
             return new JettyServletWebServerFactory() {
@@ -120,9 +127,15 @@ public class EnterpriseApplication {
                         @Override
                         public void stop() {
                             try {
-                                super.stop();
-                            } finally {
-                                destroy();
+                                try {
+                                    super.stop();
+                                } finally {
+                                    destroy();
+                                }
+                            } catch (RuntimeException | Error failure) {
+                                jettyStopFailed = true;
+                                System.err.println("Shutdown Jetty stop failed: " + failure.getClass().getSimpleName());
+                                throw failure;
                             }
                         }
                     };

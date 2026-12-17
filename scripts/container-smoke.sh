@@ -114,6 +114,10 @@ stop_app() {
         return 1
     fi
     logs=$(docker logs "$app" 2>&1)
+    if [[ "$logs" == *'Shutdown Jetty stop failed:'* ]]; then
+        echo 'SIGTERM failed: Jetty stop failed' >&2
+        return 1
+    fi
     [[ "$logs" == *'Shutdown resources closed: Jetty and Spring context'* ]]
     [[ "$logs" == *"Shutdown drain $expected_drain"* ]]
     if [[ "$expected_drain" == completed ]]; then
