@@ -28,7 +28,7 @@ You are a task delegation agent for the **Snowman** monolith enterprise applicat
 This is `COG-GTM/monolith-enterprise-application` — a Java 21 / Spring 6 / Hibernate 6.6 monolith with:
 - Java source across domain, application, and infrastructure layers
 - Hexagonal architecture (ports & adapters)
-- Spring Java `@Configuration` classes under `com.mycompany.entapp.snowman.config`, with `SnowmanConfiguration` as the entry point for MVC and component scanning, plus separate persistence, messaging, Caffeine caching, Quartz scheduling, and Client System HTTP configuration
+- Spring Boot starts component scanning from `EnterpriseApplication`; `SnowmanConfiguration` configures MVC, alongside separate persistence, messaging, Caffeine caching, Quartz scheduling, and Client System HTTP configuration under `com.mycompany.entapp.snowman.config`
 - Embedded Jetty, Maven build, Liquibase DB migrations
 - Key modules: Employee, Client, Project, User, AppInfo management
 
