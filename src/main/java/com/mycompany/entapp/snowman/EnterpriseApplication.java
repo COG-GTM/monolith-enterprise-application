@@ -12,8 +12,8 @@ import jakarta.servlet.DispatcherType;
 import jakarta.servlet.Filter;
 import org.eclipse.jetty.ee10.webapp.AbstractConfiguration;
 import org.eclipse.jetty.ee10.webapp.WebAppContext;
-import org.eclipse.jetty.server.NetworkConnector;
 import org.eclipse.jetty.server.Server;
+import org.eclipse.jetty.server.ServerConnector;
 import org.eclipse.jetty.server.handler.GracefulHandler;
 import org.eclipse.jetty.util.thread.QueuedThreadPool;
 import org.springframework.boot.Banner;
@@ -99,7 +99,8 @@ public class EnterpriseApplication {
                         public void shutDownGracefully(GracefulShutdownCallback callback) {
                             var drain = graceful.shutdown();
                             for (var connector : server.getConnectors()) {
-                                if (connector instanceof NetworkConnector listener) {
+                                if (connector instanceof ServerConnector listener) {
+                                    listener.setAccepting(false);
                                     listener.close();
                                 }
                             }
